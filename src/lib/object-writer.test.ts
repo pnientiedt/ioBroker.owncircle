@@ -172,6 +172,59 @@ describe("applyMember", () => {
 		expect(adapter.val("familie.anna.battery")).toBe(30);
 	});
 
+	const noPosition = {
+		...anna,
+		latitude: null,
+		longitude: null,
+		accuracy: null,
+		place: null,
+		distanceHome: null,
+		lastSeen: null,
+		battery: null,
+		sharing: false,
+	};
+
+	it("does not let a message without lastSeen overwrite known values", async () => {
+		await writer.applyMember(noPosition);
+
+		expect(adapter.val("familie.anna.latitude")).toBe(anna.latitude);
+		expect(adapter.val("familie.anna.battery")).toBe(50);
+		expect(adapter.val("familie.anna.lastSeen")).toBe(2000);
+		expect(adapter.val("familie.anna.sharing")).toBe(true);
+	});
+
+	it("still discards an older message after one without lastSeen", async () => {
+		await writer.applyMember(noPosition);
+
+		await writer.applyMember({ ...anna, lastSeen: 1000, battery: 10 });
+
+		expect(adapter.val("familie.anna.battery")).toBe(50);
+	});
+
+	it("clears the values if the loaded state has no position", async () => {
+		await writer.applySnapshot(circle, [noPosition]);
+
+		for (const key of ["latitude", "longitude", "accuracy", "distanceHome", "lastSeen", "battery"]) {
+			expect(adapter.val(`familie.anna.${key}`), key).toBeNull();
+		}
+		expect(adapter.val("familie.anna.sharing")).toBe(false);
+	});
+
+	it("takes the name of the loaded state even if its position is older", async () => {
+		await writer.applySnapshot(circle, [{ ...anna, name: "Annika", lastSeen: 1000, battery: 10 }]);
+
+		expect(adapter.object("familie.anna")?.common.name).toBe("Annika");
+		expect(adapter.val("familie.anna.battery")).toBe(50);
+	});
+
+	it("accepts a message without lastSeen after the person rejoined", async () => {
+		await writer.removeMember("p1");
+
+		await writer.applyMember(noPosition);
+
+		expect(adapter.val("familie.anna.lastSeen")).toBeNull();
+	});
+
 	it("adds a person who joined", async () => {
 		await writer.applyMember(ben);
 

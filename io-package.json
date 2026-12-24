@@ -1,8 +1,12 @@
 {
   "common": {
     "name": "owncircle",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "news": {
+      "0.1.1": {
+        "en": "Connection problems are logged with their reason; messages without a position keep the known values",
+        "de": "Verbindungsprobleme stehen mit Grund im Log; Meldungen ohne Position lassen bekannte Werte stehen"
+      },
       "0.1.0": {
         "en": "Initial version",
         "de": "Erste Version"
