@@ -1,0 +1,9 @@
+{
+  "version": "0.20.2",
+  "tags": {
+    "refined": "refined",
+    "claude": "claude",
+    "humanNeeded": "human-needed",
+    "pendingShip": "pending-ship"
+  }
+}

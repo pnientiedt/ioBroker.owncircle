@@ -1,0 +1,17 @@
+{
+  "enabledMcpjsonServers": [
+    "kando"
+  ],
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(s='.claude/hooks/kando-workflow.mjs'; d=\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --show-toplevel 2>/dev/null)\"; [ -f \"$d/$s\" ] || d=\"$CLAUDE_PROJECT_DIR\"; echo \"$d/$s\")\""
+          }
+        ]
+      }
+    ]
+  }
+}
