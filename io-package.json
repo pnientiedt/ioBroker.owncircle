@@ -1,0 +1,94 @@
+{
+  "common": {
+    "name": "owncircle",
+    "version": "0.1.0",
+    "news": {
+      "0.1.0": {
+        "en": "Initial version",
+        "de": "Erste Version"
+      }
+    },
+    "titleLang": {
+      "en": "OwnCircle",
+      "de": "OwnCircle"
+    },
+    "desc": {
+      "en": "Locations of your own OwnCircle circle as ioBroker objects",
+      "de": "Standorte des eigenen OwnCircle-Circles als ioBroker-Objekte"
+    },
+    "authors": [
+      "Phillip Nientiedt"
+    ],
+    "keywords": [
+      "location",
+      "presence",
+      "circle"
+    ],
+    "licenseInformation": {
+      "license": "MIT",
+      "type": "free"
+    },
+    "platform": "Javascript/Node.js",
+    "icon": "owncircle.png",
+    "extIcon": "https://raw.githubusercontent.com/pnientiedt/ioBroker.owncircle/main/admin/owncircle.png",
+    "readme": "https://github.com/pnientiedt/ioBroker.owncircle/blob/main/README.md",
+    "enabled": true,
+    "mode": "daemon",
+    "type": "geoposition",
+    "compact": false,
+    "connectionType": "cloud",
+    "dataSource": "push",
+    "tier": 3,
+    "loglevel": "info",
+    "adminUI": {
+      "config": "json"
+    },
+    "dependencies": [
+      {
+        "js-controller": ">=6.0.0"
+      }
+    ],
+    "globalDependencies": [
+      {
+        "admin": ">=7.0.0"
+      }
+    ]
+  },
+  "native": {
+    "serverUrl": "",
+    "adapterKey": ""
+  },
+  "encryptedNative": [
+    "adapterKey"
+  ],
+  "protectedNative": [
+    "adapterKey"
+  ],
+  "objects": [],
+  "instanceObjects": [
+    {
+      "_id": "info",
+      "type": "channel",
+      "common": {
+        "name": "Information"
+      },
+      "native": {}
+    },
+    {
+      "_id": "info.connection",
+      "type": "state",
+      "common": {
+        "role": "indicator.connected",
+        "name": {
+          "en": "Connected to OwnCircle",
+          "de": "Mit OwnCircle verbunden"
+        },
+        "type": "boolean",
+        "read": true,
+        "write": false,
+        "def": false
+      },
+      "native": {}
+    }
+  ]
+}
