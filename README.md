@@ -11,8 +11,9 @@ It never polls.
 
 - Node.js 22 or newer
 - js-controller 6 or newer, admin 7 or newer
-- An OwnCircle server and an adapter key for your circle
+- An OwnCircle server
 - Outgoing connections to port 443
+- For the pairing by QR code: admin 8.2.2 or newer, and phone and ioBroker in the same network
 
 ## Installation
 
@@ -20,16 +21,53 @@ Each release has a ready-built package attached. Install it in ioBroker admin wi
 (expert mode), or on the command line:
 
 ```sh
-iobroker url https://github.com/pnientiedt/ioBroker.owncircle/releases/download/v0.1.1/iobroker.owncircle-0.1.1.tgz
+iobroker url https://github.com/pnientiedt/ioBroker.owncircle/releases/download/v0.2.0/iobroker.owncircle-0.2.0.tgz
 iobroker add owncircle
 ```
 
+## Pairing with the app
+
+Instead of copying server address and adapter key by hand, let the OwnCircle app hand them over:
+
+1. Open the settings of the running instance and press "Pair with the app".
+2. Scan the QR code with the app and confirm there.
+3. The app creates an adapter key and sends it to the adapter in your home network. The adapter stores both
+   values, restarts and connects.
+4. Close the settings **without saving** and open them again to see the new values.
+
+The adapter listens on the pairing port (default 8097) only while a pairing is open: at most 5 minutes, for one
+handover and no more than 10 failed attempts. The values are transferred encrypted with a one-time key that
+is part of the QR code. Do not share a picture of the code.
+
+The phone and ioBroker must be in the same network. The code contains the local IPv4 addresses of the host.
+Enter "Address of this ioBroker in the home network" if the phone cannot reach the right one that way.
+
+### ioBroker in Docker
+
+Inside a container the adapter cannot find out the address the phone has to use. Either
+
+- enter the address of the Docker host as "Address of this ioBroker in the home network" and publish the pairing
+  port (not needed with host networking):
+
+  ```yaml
+  services:
+    iobroker:
+      ports:
+        - "8097:8097"
+  ```
+
+  The port outside and inside the container must be the same. If you change the pairing port, change both.
+
+- or skip the pairing and enter server address and adapter key by hand. This needs no published port.
+
 ## Settings
 
-| Setting        | Description                                    | Example                         |
-| -------------- | ---------------------------------------------- | ------------------------------- |
-| Server address | Address of your OwnCircle server (`https://`)  | `https://owncircle.example.com` |
-| Adapter key    | Key that may read one circle, stored encrypted | `oca_<key id>_<secret>`         |
+| Setting                                      | Description                                    | Example                         |
+| -------------------------------------------- | ---------------------------------------------- | ------------------------------- |
+| Address of this ioBroker in the home network | Local IPv4 address for the QR code, optional   | `192.168.1.10`                  |
+| Pairing port                                 | Only open during a pairing                     | `8097`                          |
+| Server address                               | Address of your OwnCircle server (`https://`)  | `https://owncircle.example.com` |
+| Adapter key                                  | Key that may read one circle, stored encrypted | `oca_<key id>_<secret>`         |
 
 ## Objects
 
@@ -77,6 +115,10 @@ npm test
 A tag `v<version>` creates the GitHub release with the package.
 
 ## Changelog
+
+### 0.2.0
+
+- Pairing with the app by QR code: server address and adapter key no longer have to be copied by hand
 
 ### 0.1.1
 

@@ -2,10 +2,129 @@
   "type": "panel",
   "i18n": false,
   "items": {
+    "_pairingHeader": {
+      "type": "header",
+      "text": {
+        "en": "Pair with the app",
+        "de": "Mit App koppeln"
+      },
+      "size": 4,
+      "xs": 12,
+      "sm": 12,
+      "md": 12,
+      "lg": 12,
+      "xl": 12
+    },
+    "_pairingHint": {
+      "type": "staticText",
+      "text": {
+        "en": "The code is valid for 5 minutes and for one handover. Then close these settings without saving and open them again to see the received values. The instance must be running.",
+        "de": "Der Code gilt 5 Minuten und für eine Übergabe. Danach diese Einstellungen ohne Speichern schließen und neu öffnen, um die übernommenen Werte zu sehen. Die Instanz muss laufen."
+      },
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 8,
+      "lg": 6,
+      "xl": 6
+    },
+    "_pairingStatus": {
+      "type": "textSendTo",
+      "command": "pairingStatus",
+      "jsonData": "{\"lanAddress\": \"${(data.lanAddress || '').replace(/[\"\\\\]/g, '?')}\", \"port\": \"${data.pairingPort || ''}\", \"adminUrl\": \"${_href}\"}",
+      "alsoDependsOn": [
+        "lanAddress",
+        "pairingPort"
+      ],
+      "container": "div",
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 8,
+      "lg": 6,
+      "xl": 6
+    },
+    "_pairingCode": {
+      "type": "qrCodeSendTo",
+      "command": "pairingStart",
+      "jsonData": "{\"lanAddress\": \"${(data.lanAddress || '').replace(/[\"\\\\]/g, '?')}\", \"port\": \"${data.pairingPort || ''}\"}",
+      "alsoDependsOn": [
+        "lanAddress",
+        "pairingPort"
+      ],
+      "sendFirstByClick": {
+        "en": "Pair with the app",
+        "de": "Mit App koppeln"
+      },
+      "size": 280,
+      "level": "M",
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 8,
+      "lg": 6,
+      "xl": 6
+    },
+    "lanAddress": {
+      "type": "text",
+      "label": {
+        "en": "Address of this ioBroker in the home network",
+        "de": "Adresse dieses ioBroker im Heimnetz"
+      },
+      "help": {
+        "en": "Local IPv4 address. Required if ioBroker runs in a container, otherwise it can stay empty",
+        "de": "Lokale IPv4-Adresse. Nötig, wenn ioBroker in einem Container läuft, sonst kann sie leer bleiben"
+      },
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 8,
+      "lg": 6,
+      "xl": 6
+    },
+    "pairingPort": {
+      "type": "number",
+      "label": {
+        "en": "Pairing port",
+        "de": "Kopplungsport"
+      },
+      "help": {
+        "en": "Only open during the pairing. Publish it if ioBroker runs in Docker",
+        "de": "Nur während der Kopplung offen. In Docker freigeben"
+      },
+      "min": 1,
+      "max": 65535,
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 8,
+      "lg": 6,
+      "xl": 6
+    },
+    "_manualHeader": {
+      "type": "header",
+      "text": {
+        "en": "Connection",
+        "de": "Verbindung"
+      },
+      "size": 4,
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 12,
+      "lg": 12,
+      "xl": 12
+    },
     "serverUrl": {
       "type": "text",
-      "label": { "en": "Server address", "de": "Serveradresse" },
-      "help": { "en": "For example https://owncircle.example.com", "de": "Zum Beispiel https://owncircle.example.com" },
+      "label": {
+        "en": "Server address",
+        "de": "Serveradresse"
+      },
+      "help": {
+        "en": "For example https://owncircle.example.com",
+        "de": "Zum Beispiel https://owncircle.example.com"
+      },
       "xs": 12,
       "sm": 12,
       "md": 8,
@@ -14,8 +133,14 @@
     },
     "adapterKey": {
       "type": "password",
-      "label": { "en": "Adapter key", "de": "Adapter-Schlüssel" },
-      "help": { "en": "Created in OwnCircle for your circle", "de": "Wird in OwnCircle für deinen Circle erzeugt" },
+      "label": {
+        "en": "Adapter key",
+        "de": "Adapter-Schlüssel"
+      },
+      "help": {
+        "en": "Created in OwnCircle for your circle",
+        "de": "Wird in OwnCircle für deinen Circle erzeugt"
+      },
       "newLine": true,
       "xs": 12,
       "sm": 12,

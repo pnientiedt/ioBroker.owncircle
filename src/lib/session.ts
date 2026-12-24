@@ -10,7 +10,7 @@ const MAX_DELAY_MS = 300_000;
 const REJECTED_DELAY_MS = 3_600_000;
 /** A connection that lasted this long was working, so a later problem is news again */
 const STABLE_MS = 60_000;
-const KEY_FORMAT = /^oca_([0-9a-f]{16})_[0-9a-f]{64}$/;
+export const KEY_FORMAT = /^oca_([0-9a-f]{16})_[0-9a-f]{64}$/;
 
 export type SessionDeps = {
 	serverUrl: string;
