@@ -1,0 +1,26 @@
+{
+  "type": "panel",
+  "items": {
+    "serverUrl": {
+      "type": "text",
+      "label": { "en": "Server address", "de": "Serveradresse" },
+      "help": { "en": "For example https://owncircle.example.com", "de": "Zum Beispiel https://owncircle.example.com" },
+      "xs": 12,
+      "sm": 12,
+      "md": 8,
+      "lg": 6,
+      "xl": 6
+    },
+    "adapterKey": {
+      "type": "password",
+      "label": { "en": "Adapter key", "de": "Adapter-Schlüssel" },
+      "help": { "en": "Created in OwnCircle for your circle", "de": "Wird in OwnCircle für deinen Circle erzeugt" },
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 8,
+      "lg": 6,
+      "xl": 6
+    }
+  }
+}

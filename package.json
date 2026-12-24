@@ -1,0 +1,54 @@
+{
+  "name": "iobroker.owncircle",
+  "version": "0.1.0",
+  "description": "Locations of your own OwnCircle circle as ioBroker objects",
+  "author": "Phillip Nientiedt",
+  "license": "MIT",
+  "homepage": "https://github.com/pnientiedt/ioBroker.owncircle",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pnientiedt/ioBroker.owncircle.git"
+  },
+  "keywords": [
+    "ioBroker",
+    "location",
+    "presence",
+    "circle"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "build/main.js",
+  "files": [
+    "admin/",
+    "build/",
+    "io-package.json",
+    "LICENSE"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('build', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run",
+    "test:package": "mocha test/package.js --exit",
+    "test:integration": "npm run build && mocha test/integration.js --exit",
+    "test": "npm run test:unit && npm run build && npm run test:package && npm run test:integration"
+  },
+  "dependencies": {
+    "@iobroker/adapter-core": "^3.5.0",
+    "mqtt": "^5.18.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@iobroker/testing": "^6.3.6",
+    "@iobroker/types": "^8.0.2",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.17.0",
+    "mocha": "^12.0.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}
