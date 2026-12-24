@@ -98,6 +98,28 @@ describe("MqttStreamClient", () => {
 		expect(on.closed).toHaveBeenCalledOnce();
 	});
 
+	it("passes on why the connection could not be established", () => {
+		const reason = new Error("Connection refused: Not authorized");
+
+		mqtt.emit("error", reason);
+
+		expect(on.closed).toHaveBeenCalledWith(reason);
+	});
+
+	it("passes on why the subscription failed", () => {
+		mqtt.subscribeError = new Error("refused");
+
+		mqtt.emit("connect");
+
+		expect(on.closed).toHaveBeenCalledWith(mqtt.subscribeError);
+	});
+
+	it("gives no reason if the connection was just closed", () => {
+		mqtt.emit("close");
+
+		expect(on.closed).toHaveBeenCalledWith(undefined);
+	});
+
 	it("does not report anything after close()", async () => {
 		await client.close();
 		mqtt.emit("message", "circle/c1", Buffer.from("x"));

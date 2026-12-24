@@ -259,9 +259,9 @@ describe("Session", () => {
 	});
 
 	it.each([
-		["no JSON", '{"latitude": 48.123'],
-		["an unknown type", '{"type":"other","latitude":48.123}'],
-		["an incomplete member", '{"type":"member","member":{"personId":"p1","latitude":48.123}}'],
+		["no JSON", '{"latitude": 1.2345'],
+		["an unknown type", '{"type":"other","latitude":1.2345}'],
+		["an incomplete member", '{"type":"member","member":{"personId":"p1","latitude":1.2345}}'],
 		["a removal without person", '{"type":"removed"}'],
 		["null", "null"],
 	])("warns about %s without its content and stays connected", async (_case, payload) => {
@@ -271,7 +271,7 @@ describe("Session", () => {
 		await settle();
 
 		expect(logged("warn")).toHaveLength(1);
-		expect(logged("warn")[0]).not.toContain("48.123");
+		expect(logged("warn")[0]).not.toContain("1.2345");
 		expect(stream.open).toBe(true);
 		expect(connected.at(-1)).toBe(true);
 		expect(adapter.val("familie.anna.battery")).toBe(50);
@@ -279,13 +279,124 @@ describe("Session", () => {
 
 	it("logs no location data", async () => {
 		await connect();
-		stream.send({ type: "member", member: { ...anna, latitude: 48.123, place: "Secret place", lastSeen: 3000 } });
+		stream.send({ type: "member", member: { ...anna, latitude: 1.2345, place: "Secret place", lastSeen: 3000 } });
 		await settle();
 		stream.on!.closed();
 		await settle();
 
 		const text = logs.map(l => l.text).join("\n");
-		expect(text).not.toMatch(/48\.123|Secret place|Zuhause/);
+		expect(text).not.toMatch(/1\.2345|Secret place|Zuhause/);
+	});
+
+	const reasons = (level: string) => logged(level).filter(text => text.startsWith("No connection"));
+
+	it("logs why the push connection could not be established", async () => {
+		await session.start();
+
+		stream.on!.closed(new Error("Connection refused: Not authorized"));
+		await settle();
+
+		expect(reasons("info")).toEqual([
+			"No connection to OwnCircle (push connection: Connection refused: Not authorized), next attempt in 5 s",
+		]);
+	});
+
+	it("logs why an established connection was lost", async () => {
+		await connect();
+
+		stream.on!.closed(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+		await settle();
+
+		expect(reasons("info")).toEqual([
+			"No connection to OwnCircle (push connection: read ECONNRESET), next attempt in 5 s",
+		]);
+	});
+
+	it("never logs the key, credentials or coordinates of an error", async () => {
+		await connect();
+		const secret = `${ADAPTER_KEY} https://anna:geheim@owncircle.example.com 1.2345,6.789`;
+
+		stream.on!.closed(new Error(secret));
+		await vi.advanceTimersByTimeAsync(5000);
+		fetchState.mockRejectedValueOnce(new Error(`other ${secret}`));
+		stream.on!.connected();
+		await settle();
+
+		expect(reasons("info")).toHaveLength(2);
+		const text = logs.map(l => l.text).join("\n");
+		expect(text).not.toContain(ADAPTER_KEY);
+		expect(text).not.toContain("0".repeat(64));
+		expect(text).not.toMatch(/geheim|1\.2345|6\.789/);
+	});
+
+	it("does not log them when writing objects fails either", async () => {
+		await connect();
+		vi.spyOn(adapter, "setState").mockRejectedValue(new Error(`cannot write 1.2345 with ${ADAPTER_KEY}`));
+
+		stream.send({ type: "member", member: { ...anna, lastSeen: 3000 } });
+		await settle();
+
+		expect(logged("warn")).toHaveLength(1);
+		expect(logged("warn")[0]).toContain("cannot write");
+		expect(logged("warn")[0]).not.toMatch(/1\.2345|oca_/);
+	});
+
+	it("logs a repeated reason only once", async () => {
+		fetchState.mockRejectedValue(new Error("offline"));
+		await session.start();
+
+		await vi.advanceTimersByTimeAsync(3600_000);
+
+		expect(reasons("info")).toHaveLength(1);
+		expect(reasons("debug").length).toBeGreaterThan(5);
+	});
+
+	it("logs a different reason again, but not two alternating ones", async () => {
+		await session.start();
+		for (const reason of ["one", "two", "one", "two"]) {
+			stream.on!.closed(new Error(reason));
+			await vi.advanceTimersByTimeAsync(300_000);
+		}
+
+		expect(reasons("info")).toHaveLength(2);
+	});
+
+	it("does not flood the log if the connection drops right after it was established", async () => {
+		await connect();
+		for (let i = 0; i < 5; i++) {
+			stream.on!.closed();
+			await vi.advanceTimersByTimeAsync(5000);
+			stream.on!.connected();
+			await settle();
+		}
+
+		expect(reasons("info")).toHaveLength(1);
+	});
+
+	it("logs the reason again after a connection that lasted", async () => {
+		await connect();
+		for (let i = 0; i < 2; i++) {
+			stream.on!.closed();
+			await vi.advanceTimersByTimeAsync(5000);
+			stream.on!.connected();
+			await settle();
+			await vi.advanceTimersByTimeAsync(3600_000);
+		}
+
+		expect(reasons("info")).toHaveLength(2);
+	});
+
+	it("does not apply a message without a position over known values", async () => {
+		await connect();
+
+		stream.send({
+			type: "member",
+			member: { ...anna, latitude: null, longitude: null, lastSeen: null, battery: null },
+		});
+		await settle();
+
+		expect(adapter.val("familie.anna.battery")).toBe(50);
+		expect(adapter.val("familie.anna.lastSeen")).toBe(2000);
 	});
 
 	it("leaves no timer and no connection behind after stop()", async () => {

@@ -1,4 +1,5 @@
 import { UnauthorizedError } from "./api-client";
+import { describeError } from "./describe-error";
 import type { ObjectWriter } from "./object-writer";
 import type { StreamClient } from "./stream-client";
 import type { AdapterState, StreamMessage } from "./types";
@@ -7,6 +8,8 @@ import { isStreamMessage } from "./validate";
 const FIRST_DELAY_MS = 5_000;
 const MAX_DELAY_MS = 300_000;
 const REJECTED_DELAY_MS = 3_600_000;
+/** A connection that lasted this long was working, so a later problem is news again */
+const STABLE_MS = 60_000;
 const KEY_FORMAT = /^oca_([0-9a-f]{16})_[0-9a-f]{64}$/;
 
 export type SessionDeps = {
@@ -36,6 +39,10 @@ export class Session {
 	private attempt = 0;
 	/** Messages received before the state has been loaded, undefined afterwards */
 	private pending: StreamMessage[] | undefined;
+	/** Time the current connection was established, undefined while there is none */
+	private connectedAt: number | undefined;
+	/** Reasons that are already in the log, repeating them would only flood it */
+	private readonly logged = new Set<string>();
 
 	constructor(deps: SessionDeps) {
 		this.deps = deps;
@@ -73,7 +80,11 @@ export class Session {
 				{
 					connected: () => void this.synchronize(attempt),
 					message: payload => this.receive(attempt, payload),
-					closed: () => this.fail(attempt, new Error("connection closed")),
+					closed: error =>
+						this.fail(
+							attempt,
+							new Error(`push connection: ${error ? this.describe(error) : "connection closed"}`),
+						),
 				},
 			);
 		} catch (error) {
@@ -104,6 +115,7 @@ export class Session {
 				return;
 			}
 			this.delay = FIRST_DELAY_MS;
+			this.connectedAt = Date.now();
 			this.deps.setConnected(true);
 			this.deps.log.info("Connected to OwnCircle");
 		} catch (error) {
@@ -135,7 +147,11 @@ export class Session {
 			message.type === "member"
 				? this.deps.writer.applyMember(message.member)
 				: this.deps.writer.removeMember(message.personId);
-		written.catch((error: Error) => this.deps.log.warn(`Could not write objects: ${error.message}`));
+		written.catch((error: unknown) => this.deps.log.warn(`Could not write objects: ${this.describe(error)}`));
+	}
+
+	private describe(error: unknown): string {
+		return describeError(error, [this.deps.adapterKey]);
 	}
 
 	private fail(attempt: number, error: unknown): void {
@@ -145,6 +161,10 @@ export class Session {
 		this.attempt++;
 		void this.deps.stream.close();
 		this.deps.setConnected(false);
+		if (this.connectedAt !== undefined && Date.now() - this.connectedAt >= STABLE_MS) {
+			this.logged.clear();
+		}
+		this.connectedAt = undefined;
 
 		let delay = this.delay;
 		if (error instanceof UnauthorizedError) {
@@ -152,20 +172,16 @@ export class Session {
 			this.deps.log.error("OwnCircle: adapter key rejected, please check the settings. Next attempt in 1 hour");
 		} else {
 			this.delay = Math.min(delay * 2, MAX_DELAY_MS);
-			this.deps.log.info(`No connection to OwnCircle (${describe(error)}), next attempt in ${delay / 1000} s`);
+			const reason = this.describe(error);
+			// the addresses of a server change, that does not make it a different reason
+			const kind = reason.replace(/(\d{1,3}\.){3}\d{1,3}|[0-9a-f]*(:[0-9a-f]*){2,}/gi, "address");
+			const level = this.logged.has(kind) ? "debug" : "info";
+			this.logged.add(kind);
+			this.deps.log[level](`No connection to OwnCircle (${reason}), next attempt in ${delay / 1000} s`);
 		}
 		this.timer = this.deps.timers.setTimeout(() => {
 			this.timer = undefined;
 			void this.connect();
 		}, delay);
 	}
-}
-
-/** Error message including the reason that fetch only puts into the cause */
-function describe(error: unknown): string {
-	if (!(error instanceof Error)) {
-		return String(error);
-	}
-	const code = (error.cause as { code?: string } | undefined)?.code;
-	return code ? `${error.message}: ${code}` : error.message;
 }

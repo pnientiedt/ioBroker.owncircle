@@ -82,7 +82,10 @@ export class ObjectWriter {
 		});
 	}
 
-	/** Write one person of the current circle, unless the values are older than the known ones. */
+	/**
+	 * Write one person of the current circle, unless the values are older than the known ones.
+	 * A message without lastSeen does not clear known values; only a loaded state does that.
+	 */
 	applyMember(m: MemberState): Promise<void> {
 		return this.enqueue(async () => {
 			const objects = await this.readObjects();
@@ -121,7 +124,14 @@ export class ObjectWriter {
 	private async writeMember(objects: Objects, circleId: string, m: MemberState, complete: boolean): Promise<void> {
 		const known = findId(objects, "personId", m.personId);
 		const lastSeen = this.lastSeen.get(m.personId);
-		if (known && lastSeen !== undefined && m.lastSeen !== null && m.lastSeen < lastSeen) {
+		// the loaded state is complete: without lastSeen the server has no position of this person
+		const outdated =
+			lastSeen !== undefined && (m.lastSeen === null ? !complete : m.lastSeen < lastSeen);
+		if (known && outdated) {
+			// the name in a loaded state is current, even if the position is not
+			if (complete && objects.get(known)?.common.name !== m.name) {
+				await this.write(objects, known, device(m));
+			}
 			return;
 		}
 
@@ -131,11 +141,7 @@ export class ObjectWriter {
 
 		// objects are only written when needed, not for every reported position
 		if (complete || !known || objects.get(id)?.common.name !== m.name) {
-			await this.write(objects, id, {
-				type: "device",
-				common: { name: m.name },
-				native: { personId: m.personId },
-			});
+			await this.write(objects, id, device(m));
 			for (const [key, definition] of Object.entries(STATES)) {
 				await this.write(objects, `${id}.${key}`, {
 					type: "state",
@@ -177,6 +183,10 @@ export class ObjectWriter {
 			}
 		}
 	}
+}
+
+function device(m: MemberState): AdapterObject {
+	return { type: "device", common: { name: m.name }, native: { personId: m.personId } };
 }
 
 function findId(objects: Objects, key: "circleId" | "personId", value: string): string | undefined {

@@ -1,5 +1,6 @@
 import * as utils from "@iobroker/adapter-core";
 import { fetchState } from "./lib/api-client";
+import { describeError } from "./lib/describe-error";
 import { ObjectWriter, type AdapterPort } from "./lib/object-writer";
 import { Session } from "./lib/session";
 import { MqttStreamClient } from "./lib/stream-client";
@@ -12,7 +13,7 @@ class OwnCircle extends utils.Adapter {
 	constructor(options: Partial<utils.AdapterOptions> = {}) {
 		super({ ...options, name: "owncircle" });
 		this.on("ready", () => {
-			this.onReady().catch((error: Error) => this.log.error(`Start failed: ${error.message}`));
+			this.onReady().catch((error: unknown) => this.log.error(`Start failed: ${describeError(error)}`));
 		});
 		this.on("unload", callback => {
 			void Promise.resolve(this.session?.stop()).finally(callback);

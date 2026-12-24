@@ -20,7 +20,7 @@ Each release has a ready-built package attached. Install it in ioBroker admin wi
 (expert mode), or on the command line:
 
 ```sh
-iobroker url https://github.com/pnientiedt/ioBroker.owncircle/releases/download/v0.1.0/iobroker.owncircle-0.1.0.tgz
+iobroker url https://github.com/pnientiedt/ioBroker.owncircle/releases/download/v0.1.1/iobroker.owncircle-0.1.1.tgz
 iobroker add owncircle
 ```
 
@@ -60,7 +60,9 @@ owncircle.0
 
 If the connection is lost, the adapter tries again after 5, 10, 20 and so on up to 300 seconds.
 If the server rejects the adapter key, it logs an error and tries again after 1 hour.
-The adapter does not write locations to the log.
+The log names the reason why a connection failed or was lost. A repeated reason is only logged once
+(further repetitions at level `debug`) until a connection has lasted for a minute.
+Keys, credentials and locations are never written to the log.
 
 ## Development
 
@@ -75,6 +77,12 @@ npm test
 A tag `v<version>` creates the GitHub release with the package.
 
 ## Changelog
+
+### 0.1.1
+
+- The log names the reason why the connection failed or was lost, without repeating it over and over
+- A pushed message without a position no longer overwrites known values
+- A renamed person gets the new name even if the loaded position is older than the known one
 
 ### 0.1.0
 
