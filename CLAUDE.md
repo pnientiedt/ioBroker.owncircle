@@ -1,14 +1,6 @@
 ## Kando loop — delivery
 
-<!-- kando:delivery-unfilled — remove this line once the section below is filled in -->
-
-The autonomous loop always delivers after merging a batch to this repo's base branch; this section says what that means HERE. Replace this text with a few lines the loop can follow, for example:
-
-- "Pushing the base branch deploys; wait for the pipeline run of the merge commit."
-- "Bump the version (`npm version patch`), push the branch and the tag, wait for the publish workflow."
-- "Nothing to deliver — merge and verify with `npm test`."
-
-Until this is filled in, the loop merges and verifies with the repo's own tests, but does not mark tickets shipped.
+immer alles ausliefern
 
 ## Kando autonomous loop — deploy authorization
 
