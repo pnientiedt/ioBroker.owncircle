@@ -3,7 +3,11 @@ import type { Circle, MemberState } from "./types";
 
 export type StateValue = string | number | boolean | null;
 
-export type AdapterObject = { type: string; common: Record<string, any>; native: Record<string, any> };
+export type AdapterObject = {
+	type: string;
+	common: { name?: unknown; unit?: unknown; custom?: unknown; role?: unknown; type?: unknown; read?: boolean; write?: boolean };
+	native: { circleId?: string; personId?: string };
+};
 
 /** The parts of the adapter that are used to write objects. IDs passed in are relative to the namespace. */
 export interface AdapterPort {
