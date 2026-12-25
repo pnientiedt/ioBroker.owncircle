@@ -8,6 +8,6 @@ Read this when the run was started with `--wait` and the final re-check (`finish
 4. **On wake**: call `next_task(targets: [...], requireTag: <refined>)` once — a single cheap call.
    - `{ "none": true }` → back to step 2 with the next, longer interval. Do not run the stalled/exhausted classification again until something changes.
    - A task → leave the waiting state, run header back to normal, and continue at step 1 of the coordinator loop (safety counters still cumulative).
-5. **The stop conditions still hold**: max-tasks, the circuit breaker, a red flush and a `3` waiter exit stop the loop even with `--wait`. A human ends a waiting run by interrupting the session.
+5. **The stop conditions still hold**: max-tasks, the circuit breaker, a red flush and a `3` waiter exit stop the loop even with `--wait` (end via `finish.md`). A human ends a waiting run by interrupting the session.
 
 The wait is the one place a timer is allowed besides `async-fallback.md`'s armed wake; it is **not** a poll loop in Claude.

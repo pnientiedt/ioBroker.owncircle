@@ -10,6 +10,6 @@ Read this when the flush waiter exits `1`. `<base>` and production are **broken*
 
 - `git revert -m 1 <merge-sha>` and push — `<base>` returns to the last green state. The loop branch keeps every commit.
 - `add_comment` a `blocked` comment on **every** ticket in the batch, naming the red run and what both fixers tried.
-- **Stop the loop**, reporting the merge sha, the run URL, the revert sha, the batch's tickets, and both fixer attempts.
+- **Stop the loop** (end via `finish.md`, reason `red-flush`), reporting the merge sha, the run URL, the revert sha, the batch's tickets, and both fixer attempts.
 
 The batch's tickets keep `pending-ship`, so no later run re-selects them: a human reads the Blocked notes and decides. **Keep the branch** — it is the only copy of the reverted work. **Never start a new ticket while a flush is red.**

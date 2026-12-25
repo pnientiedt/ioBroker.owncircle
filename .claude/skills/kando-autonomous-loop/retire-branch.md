@@ -1,6 +1,6 @@
 # Retiring the loop branch and handing over
 
-Read this as the last act of the run, after the exit flush went green and the final re-check came back empty, before the final summary. The branch is retired once, at the end — not after each flush. Everything here is done **per touched repo**, as `git -C <repo> …`.
+Read this as the last act of the run, after the exit flush went green and the final re-check came back empty (max-tasks and the circuit breaker have no re-check), before the final summary. The branch is retired once, at the end — not after each flush. Everything here is done **per touched repo**, as `git -C <repo> …`.
 
 1. **Hand over `<base>`.** The loop's work is on `origin/<base>`; the human's local `<base>` is only ever **fast-forwarded**, nothing else. `git fetch origin`, then by case:
    - **`<base>` not checked out** anywhere: `git fetch origin <base>:<base>` (refuses a non-fast-forward by itself).

@@ -99,7 +99,7 @@ If the header is missing when you resume, rebuild it: `get_board` per board, `gi
 
 ### Ending the run
 
-When the selection is exhausted or stalled and the exit flush is done (or skipped as empty), read `finish.md`: the final re-check (a fresh `next_task` — never end on a cached "nothing left"), the final summary, and the retire step (read `retire-branch.md`). Max-tasks, the circuit breaker and a red flush skip the re-check.
+Every final stop (exhausted, stalled, max-tasks, circuit breaker, red flush, waiter exit `3`, refusal to start): after its flush, read `finish.md` — re-check (never end on a cached "nothing left"), retire (read `retire-branch.md`), report to the Kando-Suite, summary.
 
 ## Batching and the flush
 
@@ -126,7 +126,7 @@ A **flush** is the only thing that ships: merge the loop branch into `<base>`, p
 2. **Arm the waiter against the merge sha** and **end your turn**: `Monitor` with `persistent: true`, command `node .claude/hooks/kando-verify-wait.mjs` with the `--watch '<cmd>'` / `--probe '<cmd>'` you composed (substituting the merge sha and, for `gh run watch`, the run id). Each heartbeat re-invokes you; while `pending`, do nothing but stay visible — no deadline, by design.
 3. **Waiter exits `0` (green) — the batch has shipped.** For **each** ticket in the batch, you do the board writes: `update_ticket` to **remove `pending-ship`** (keep `claude` and the rest); `move_ticket` to the **last column**; `add_comment` opening with `shipped`, with the `<base>` commit URL (per repo) and the pipeline run URL. A ticket spanning several repos gets these writes only when **every** repo of it is green. Then per repo (in its worktree) `git checkout kando-loop/<run-id> && git merge --ff-only origin/<base>` (after `git fetch`), clear the batch list, continue.
 4. **Waiter exits `1` (red)** → read `red-flush.md` and follow it.
-5. **Waiter exits `3`** → **stop the whole loop** (malformed probe, or watch unavailable with no probe). Report the exit code and commands. **Never treat this as green.**
+5. **Waiter exits `3`** → **stop the whole loop** via `finish.md` (malformed probe, or watch unavailable with no probe). Report the exit code and commands. **Never treat this as green.**
 6. **No verification command was composable** → skip step 2: do the step-3 writes immediately; the gate is the workers' green local builds.
 
 ## Model tiering
