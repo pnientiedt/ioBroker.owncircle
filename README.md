@@ -17,13 +17,24 @@ It never polls.
 
 ## Installation
 
-Each release has a ready-built package attached. Install it in ioBroker admin with "Install from custom URL"
-(expert mode), or on the command line:
+The adapter is published on npm as [`iobroker.owncircle`](https://www.npmjs.com/package/iobroker.owncircle).
+Install it in ioBroker admin with "Install from custom URL" (expert mode) by entering
+`iobroker.owncircle@<version>`, or on the command line:
 
 ```sh
-iobroker url https://github.com/pnientiedt/ioBroker.owncircle/releases/download/v0.2.0/iobroker.owncircle-0.2.0.tgz
+iobroker url iobroker.owncircle@0.2.1
 iobroker add owncircle
 ```
+
+To update, install the new version the same way and restart the adapter:
+
+```sh
+iobroker url iobroker.owncircle@0.2.1
+iobroker restart owncircle
+```
+
+Each [release](https://github.com/pnientiedt/ioBroker.owncircle/releases) names a version and has the package
+attached.
 
 ## Pairing with the app
 
@@ -113,9 +124,16 @@ npm test
 ```
 
 `npm test` runs the unit tests, the package tests and the integration test of `@iobroker/testing`.
-A tag `v<version>` creates the GitHub release with the package.
+A tag `v<version>` runs the tests, publishes the package to npm
+([trusted publishing](https://docs.npmjs.com/trusted-publishers), no token) and creates the GitHub release with the
+same file. A run that failed half way can be started again.
 
 ## Changelog
+
+### 0.2.1
+
+- Published on npm. Install and update with `iobroker url iobroker.owncircle@<version>`; the command with the
+  address of the GitHub release did not work
 
 ### 0.2.0
 

@@ -1,8 +1,12 @@
 {
   "common": {
     "name": "owncircle",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "news": {
+      "0.2.1": {
+        "en": "Published on npm. Requires admin 7.8.25 or newer",
+        "de": "Auf npm veröffentlicht. Benötigt admin 7.8.25 oder neuer"
+      },
       "0.2.0": {
         "en": "Pairing with the app by QR code. Requires admin 7.8.25 or newer",
         "de": "Kopplung mit der App per QR-Code. Benötigt admin 7.8.25 oder neuer"
