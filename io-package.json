@@ -1,8 +1,12 @@
 {
   "common": {
     "name": "owncircle",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "news": {
+      "0.3.0": {
+        "en": "Object IDs follow the name of a person. Please adjust scripts that use an old ID. Requires admin 7.8.25 or newer",
+        "de": "Objekt-IDs folgen dem Namen der Person. Skripte mit einer alten ID bitte anpassen. Benötigt admin 7.8.25 oder neuer"
+      },
       "0.2.1": {
         "en": "Published on npm. Requires admin 7.8.25 or newer",
         "de": "Auf npm veröffentlicht. Benötigt admin 7.8.25 oder neuer"

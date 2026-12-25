@@ -25,6 +25,34 @@ function decrypt(secret, value) {
 	return Buffer.concat([decipher.update(Buffer.from(data, "hex")), decipher.final()]).toString();
 }
 
+/** An invented person as the server reports them */
+const person = (personId, name, battery) => ({
+	personId,
+	name,
+	latitude: 1.2345,
+	longitude: 6.789,
+	accuracy: 12,
+	place: "Office",
+	distanceHome: 100,
+	lastSeen: 1000,
+	battery,
+	sharing: true,
+});
+
+/** Wait until the check passes, then return */
+async function until(check) {
+	for (const end = Date.now() + 20_000; ; ) {
+		try {
+			return await check();
+		} catch (error) {
+			if (Date.now() > end) {
+				throw error;
+			}
+			await new Promise(resolve => setTimeout(resolve, 200));
+		}
+	}
+}
+
 const freePort = () =>
 	new Promise(resolve => {
 		const server = createTcpServer().listen(0, () => {
@@ -107,6 +135,152 @@ tests.integration(path.join(__dirname, ".."), {
 				assert.strictEqual(decrypt(config.native.secret, native.adapterKey), KEY);
 
 				await assert.rejects(fetch(`http://127.0.0.1:${port}/pair`, { method: "POST" }), /fetch failed/);
+			});
+		});
+
+		/** A server for one circle that the test can push messages over, and the adapter settings for it */
+		function circleServer(getHarness, members) {
+			const circle = { members: [...members], push: undefined, env: undefined };
+			let server;
+			let waiting;
+
+			before(done => {
+				server = createServer((req, res) => {
+					if (req.url === "/push") {
+						waiting = res;
+						return;
+					}
+					res.end(
+						JSON.stringify({
+							circle: { id: "c1", name: "Sample Family" },
+							members: circle.members,
+							stream: { host: "stream.example.com", authorizer: "auth", topic: "circle/c1" },
+						}),
+					);
+				});
+				server.listen(0, "127.0.0.1", async () => {
+					const url = `http://127.0.0.1:${server.address().port}`;
+					circle.env = {
+						NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, "fake-push.js"))}`,
+						OWNCIRCLE_TEST_PUSH: `${url}/push`,
+					};
+					await getHarness().changeAdapterConfig("owncircle", { native: { serverUrl: url, adapterKey: KEY } });
+					done();
+				});
+			});
+			after(() => {
+				server.closeAllConnections();
+				server.close();
+			});
+
+			circle.push = async message => {
+				await until(async () => assert.ok(waiting && !waiting.writableEnded));
+				waiting.end(JSON.stringify(message));
+			};
+			return circle;
+		}
+
+		const at = id => `owncircle.0.sample_family.${id}`;
+		const history = { "history.0": { enabled: true } };
+
+		const start = async (harness, env) => {
+			await harness.startAdapterAndWait(false, env);
+			await until(async () => {
+				const state = await harness.states.getStateAsync("owncircle.0.info.connection");
+				assert.strictEqual(state?.val, true);
+			});
+		};
+
+		/** What the user adds to the objects of a person */
+		const configure = async (harness, id, room) => {
+			await harness.objects.extendObjectAsync(at(`${id}.battery`), { common: { custom: history } });
+			await harness.objects.setObjectAsync(`enum.rooms.${room}`, {
+				type: "enum",
+				common: { name: room, members: [at(id), at(`${id}.place`)] },
+				native: {},
+			});
+		};
+
+		/** The folder of a person with their values, settings and rooms */
+		const expectPerson = async (harness, { id, name, battery, room }) => {
+			assert.strictEqual((await harness.objects.getObjectAsync(at(id)))?.common.name, name);
+			const object = await harness.objects.getObjectAsync(at(`${id}.battery`));
+			assert.deepStrictEqual(object?.common.custom, history);
+			assert.strictEqual((await harness.states.getStateAsync(at(`${id}.battery`)))?.val, battery);
+			const { common } = await harness.objects.getObjectAsync(`enum.rooms.${room}`);
+			assert.deepStrictEqual([...common.members].sort(), [at(id), at(`${id}.place`)]);
+		};
+
+		const expectGone = async (harness, id) => {
+			for (const gone of [at(id), at(`${id}.battery`)]) {
+				assert.ok(!(await harness.objects.getObjectAsync(gone)), gone);
+				assert.ok(!(await harness.states.getStateAsync(gone)), gone);
+			}
+		};
+
+		suite("Rename while running", getHarness => {
+			const circle = circleServer(getHarness, [person("p1", "Jane Doe", 80)]);
+
+			it("moves the objects with settings, rooms and values", async function () {
+				this.timeout(90_000);
+				const harness = getHarness();
+				await start(harness, circle.env);
+				await until(async () => assert.ok(await harness.objects.getObjectAsync(at("jane_doe.sharing"))));
+				await configure(harness, "jane_doe", "study");
+
+				await circle.push({ type: "member", member: person("p1", "Jane Poe", 80) });
+
+				const moved = { id: "jane_poe", name: "Jane Poe", battery: 80, room: "study" };
+				await until(async () => {
+					await expectGone(harness, "jane_doe");
+					await expectPerson(harness, moved);
+				});
+				// js-controller must not undo the new membership later
+				await new Promise(resolve => setTimeout(resolve, 1000));
+				await expectPerson(harness, moved);
+			});
+		});
+
+		suite("Rename while stopped", getHarness => {
+			// both swapped their names while the adapter was not running
+			const circle = circleServer(getHarness, [person("p1", "John Roe", 70), person("p2", "Jane Doe", 30)]);
+
+			it("swaps the objects when the adapter starts again", async function () {
+				this.timeout(90_000);
+				const harness = getHarness();
+				// what the adapter wrote before it was stopped
+				await harness.objects.setObjectAsync("owncircle.0.sample_family", {
+					type: "folder",
+					common: { name: "Sample Family" },
+					native: { circleId: "c1" },
+				});
+				for (const [id, personId, name, room] of [
+					["jane_doe", "p1", "Jane Doe", "study"],
+					["john_roe", "p2", "John Roe", "hall"],
+				]) {
+					await harness.objects.setObjectAsync(at(id), { type: "device", common: { name }, native: { personId } });
+					for (const key of ["battery", "place"]) {
+						await harness.objects.setObjectAsync(at(`${id}.${key}`), {
+							type: "state",
+							common: { name: key, role: "state", type: "mixed", read: true, write: false },
+							native: {},
+						});
+					}
+					await configure(harness, id, room);
+				}
+
+				await start(harness, circle.env);
+
+				await until(async () => {
+					await expectPerson(harness, { id: "john_roe", name: "John Roe", battery: 70, room: "study" });
+					await expectPerson(harness, { id: "jane_doe", name: "Jane Doe", battery: 30, room: "hall" });
+					const { rows } = await harness.objects.getObjectListAsync({
+						startkey: at(""),
+						endkey: at("\u9999"),
+					});
+					const folders = rows.map(row => row.id).filter(id => id.split(".").length === 4);
+					assert.deepStrictEqual(folders.sort(), [at("jane_doe"), at("john_roe")]);
+				});
 			});
 		});
 	},

@@ -4,6 +4,13 @@ import type { AdapterObject, AdapterPort, StateValue } from "../object-writer";
 export class FakeAdapter implements AdapterPort {
 	readonly namespace = "owncircle.0";
 	objectWrites = 0;
+	readonly log: string[] = [];
+	/** Enum members by enum ID, the members are full IDs */
+	readonly enums = new Map<string, string[]>();
+	/** Number of changes that still succeed before everything fails, as if the adapter was stopped */
+	changesLeft = Infinity;
+	/** js-controller removes deleted IDs from a cached copy of the enums, which may lag behind */
+	staleEnums: Map<string, string[]> | undefined;
 	private readonly objects = new Map<string, AdapterObject>([
 		["info", { type: "channel", common: { name: "Information" }, native: {} }],
 		["info.connection", { type: "state", common: { name: "Connected" }, native: {} }],
@@ -17,17 +24,20 @@ export class FakeAdapter implements AdapterPort {
 	}
 
 	extendObject(id: string, obj: AdapterObject): Promise<unknown> {
+		this.change();
 		const old = this.objects.get(id);
-		this.objects.set(id, {
-			type: obj.type,
-			common: { ...old?.common, ...obj.common },
-			native: { ...old?.native, ...obj.native },
-		});
+		const common = { ...old?.common, ...structuredClone(obj.common) };
+		// js-controller only accepts user settings on states
+		if (obj.type !== "state") {
+			delete common.custom;
+		}
+		this.objects.set(id, { type: obj.type, common, native: { ...old?.native, ...obj.native } });
 		this.objectWrites++;
 		return Promise.resolve();
 	}
 
 	setState(id: string, state: { val: StateValue; ack: boolean }): Promise<unknown> {
+		this.change();
 		if (!this.objects.has(id)) {
 			throw new Error(`state without object: ${id}`);
 		}
@@ -35,7 +45,35 @@ export class FakeAdapter implements AdapterPort {
 		return Promise.resolve();
 	}
 
+	getState(id: string): Promise<{ val: StateValue; ack: boolean } | null> {
+		return Promise.resolve(this.states.get(id) ?? null);
+	}
+
+	getEnums(): Promise<Record<string, string[]>> {
+		return Promise.resolve(structuredClone(Object.fromEntries(this.enums)));
+	}
+
+	setEnumMembers(id: string, members: string[]): Promise<unknown> {
+		this.change();
+		this.enums.set(id, [...members]);
+		return Promise.resolve();
+	}
+
+	info(text: string): void {
+		this.log.push(text);
+	}
+
 	delObject(id: string, options: { recursive: boolean }): Promise<unknown> {
+		this.change();
+		const deleted = [...this.objects.keys()].filter(
+			key => key === id || (options.recursive && key.startsWith(`${id}.`)),
+		);
+		for (const [enumId, members] of this.staleEnums ?? this.enums) {
+			const left = members.filter(member => !deleted.includes(member.slice(this.namespace.length + 1)));
+			if (left.length !== members.length) {
+				this.enums.set(enumId, left);
+			}
+		}
 		for (const map of [this.objects, this.states]) {
 			for (const key of [...map.keys()]) {
 				if (key === id || (options.recursive && key.startsWith(`${id}.`))) {
@@ -44,6 +82,12 @@ export class FakeAdapter implements AdapterPort {
 			}
 		}
 		return Promise.resolve();
+	}
+
+	private change(): void {
+		if (this.changesLeft-- <= 0) {
+			throw new Error("stopped");
+		}
 	}
 
 	object(id: string): AdapterObject | undefined {

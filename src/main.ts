@@ -64,6 +64,15 @@ class OwnCircle extends utils.Adapter {
 			extendObject: (id, obj) => this.extendObject(id, obj as ioBroker.PartialObject),
 			setState: (id, state) => this.setState(id, state),
 			delObject: (id, options) => this.delObjectAsync(id, options),
+			getState: id => this.getStateAsync(id),
+			getEnums: async () => {
+				const enums = await this.getForeignObjectsAsync("enum.*", "enum");
+				return Object.fromEntries(
+					Object.entries(enums).map(([id, object]) => [id, object.common.members ?? []]),
+				);
+			},
+			setEnumMembers: (id, members) => this.extendForeignObjectAsync(id, { common: { members } }),
+			info: text => this.log.info(text),
 		};
 		this.session = new Session({
 			serverUrl,

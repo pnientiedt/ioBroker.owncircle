@@ -17,7 +17,7 @@ export default tseslint.config(
 		files: ["test/**/*.js"],
 		languageOptions: {
 			sourceType: "commonjs",
-			globals: { require: "readonly", __dirname: "readonly", before: "readonly", after: "readonly", describe: "readonly", it: "readonly", Buffer: "readonly", URL: "readonly", fetch: "readonly" },
+			globals: { require: "readonly", __dirname: "readonly", before: "readonly", after: "readonly", describe: "readonly", it: "readonly", Buffer: "readonly", URL: "readonly", fetch: "readonly", process: "readonly", AbortController: "readonly", setTimeout: "readonly", setImmediate: "readonly" },
 		},
 	},
 );

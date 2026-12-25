@@ -22,14 +22,14 @@ Install it in ioBroker admin with "Install from custom URL" (expert mode) by ent
 `iobroker.owncircle@<version>`, or on the command line:
 
 ```sh
-iobroker url iobroker.owncircle@0.2.1
+iobroker url iobroker.owncircle@0.3.0
 iobroker add owncircle
 ```
 
 To update, install the new version the same way and restart the adapter:
 
 ```sh
-iobroker url iobroker.owncircle@0.2.1
+iobroker url iobroker.owncircle@0.3.0
 iobroker restart owncircle
 ```
 
@@ -101,8 +101,15 @@ owncircle.0
 ```
 
 - Values are `null` as long as they are unknown, for example before the first position or without a home place.
-- IDs are created from the name when a person or circle appears first. They stay the same after a rename.
-  Persons with the same name are numbered (`jane_doe_2`).
+- IDs are created from the names. Persons with the same name are numbered (`jane_doe_2`).
+- **The ID of a person follows their name.** After a rename the adapter creates the objects under the new ID,
+  takes over the values, your settings of the states (`common.custom`, for example recording) and the rooms
+  and functions, and deletes the old objects. The log names the old and the new ID.
+  **Adjust your scripts, aliases and visualisations that use the old ID.** Recorded history stays under the ID
+  it was recorded with.
+- A numbered ID only changes when that person is renamed. A rename that leads to the same ID, for example other
+  capitals, only changes the display name.
+- The ID of the circle stays the same when the circle is renamed.
 - Someone who leaves the circle is removed together with all their objects.
 - Check `lastSeen` if your script depends on current values.
 
@@ -129,6 +136,11 @@ A tag `v<version>` runs the tests, publishes the package to npm
 same file. A run that failed half way can be started again.
 
 ## Changelog
+
+### 0.3.0
+
+- The object IDs of a person follow their name, also for persons who were renamed earlier. Values, settings of
+  the states, rooms and functions move along. **Please adjust scripts that use an old ID**
 
 ### 0.2.1
 
