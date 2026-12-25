@@ -1,6 +1,6 @@
 {
   "name": "iobroker.owncircle",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Locations of your own OwnCircle circle as ioBroker objects",
   "author": "Phillip Nientiedt",
   "license": "MIT",

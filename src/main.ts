@@ -4,7 +4,7 @@ import { networkInterfaces } from "node:os";
 import { isContainer } from "./lib/addresses";
 import { fetchState } from "./lib/api-client";
 import { describeError } from "./lib/describe-error";
-import { ObjectWriter, type AdapterPort } from "./lib/object-writer";
+import { ObjectWriter, type AdapterObject, type AdapterPort } from "./lib/object-writer";
 import { Pairing } from "./lib/pairing";
 import { Session } from "./lib/session";
 import { MqttStreamClient } from "./lib/stream-client";
@@ -62,8 +62,25 @@ class OwnCircle extends utils.Adapter {
 			namespace: this.namespace,
 			getAdapterObjectsAsync: () => this.getAdapterObjectsAsync(),
 			extendObject: (id, obj) => this.extendObject(id, obj as ioBroker.PartialObject),
-			setState: (id, state) => this.setState(id, state),
+			setState: (id, state) => this.setState(id, state as ioBroker.SettableState),
 			delObject: (id, options) => this.delObjectAsync(id, options),
+			getState: id => this.getStateAsync(id),
+			getObjectsFrom: async id => {
+				const full = `${this.namespace}.${id}`;
+				const { rows } = await this.getObjectListAsync({ startkey: full, endkey: `${full}.\u9999` });
+				const found = rows.filter(row => row.id === full || row.id.startsWith(`${full}.`));
+				return Object.fromEntries(
+					found.map(row => [row.id.slice(this.namespace.length + 1), row.value as unknown as AdapterObject]),
+				);
+			},
+			getEnums: async () => {
+				const enums = await this.getForeignObjectsAsync("enum.*", "enum");
+				return Object.fromEntries(
+					Object.entries(enums).map(([id, object]) => [id, object.common.members ?? []]),
+				);
+			},
+			setEnumMembers: (id, members) => this.extendForeignObjectAsync(id, { common: { members } }),
+			info: text => this.log.info(text),
 		};
 		this.session = new Session({
 			serverUrl,
