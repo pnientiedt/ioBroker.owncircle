@@ -1,7 +1,11 @@
 import * as utils from "@iobroker/adapter-core";
+import { existsSync } from "node:fs";
+import { networkInterfaces } from "node:os";
+import { isContainer } from "./lib/addresses";
 import { fetchState } from "./lib/api-client";
 import { describeError } from "./lib/describe-error";
 import { ObjectWriter, type AdapterPort } from "./lib/object-writer";
+import { Pairing } from "./lib/pairing";
 import { Session } from "./lib/session";
 import { MqttStreamClient } from "./lib/stream-client";
 
@@ -9,15 +13,40 @@ type Config = { serverUrl?: string; adapterKey?: string };
 
 class OwnCircle extends utils.Adapter {
 	private session: Session | undefined;
+	private readonly pairing: Pairing;
 
 	constructor(options: Partial<utils.AdapterOptions> = {}) {
 		super({ ...options, name: "owncircle" });
+		this.pairing = new Pairing({
+			interfaces: () => networkInterfaces(),
+			inContainer: isContainer(existsSync),
+			language: async () => (await this.getForeignObjectAsync("system.config"))?.common.language ?? "en",
+			// encrypts the key like the admin interface does, ioBroker then restarts the instance
+			save: config => this.updateConfig(config),
+			// this.log only exists once the adapter is ready
+			log: { info: text => this.log.info(text), warn: text => this.log.warn(text) },
+		});
+		this.on("message", message => {
+			this.onMessage(message).catch((error: unknown) => this.log.warn(`Pairing: ${describeError(error)}`));
+		});
 		this.on("ready", () => {
 			this.onReady().catch((error: unknown) => this.log.error(`Start failed: ${describeError(error)}`));
 		});
 		this.on("unload", callback => {
-			void Promise.resolve(this.session?.stop()).finally(callback);
+			void Promise.all([this.session?.stop(), this.pairing.close()]).finally(callback);
 		});
+	}
+
+	/** Requests of the settings page */
+	private async onMessage({ command, message, from, callback }: ioBroker.Message): Promise<void> {
+		if (!callback) {
+			return;
+		}
+		if (command === "pairingStart") {
+			this.sendTo(from, command, await this.pairing.start(message), callback);
+		} else if (command === "pairingStatus") {
+			this.sendTo(from, command, await this.pairing.status(message), callback);
+		}
 	}
 
 	private async onReady(): Promise<void> {
@@ -25,7 +54,7 @@ class OwnCircle extends utils.Adapter {
 		// adapterKey is listed in encryptedNative and therefore already decrypted here
 		const { serverUrl, adapterKey } = this.config as Config;
 		if (!serverUrl || !adapterKey) {
-			this.log.error("Please enter the server address and the adapter key in the settings");
+			this.log.error("Please pair the adapter with the app or enter server address and adapter key in the settings");
 			return;
 		}
 

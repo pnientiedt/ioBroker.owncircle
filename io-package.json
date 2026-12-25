@@ -1,8 +1,12 @@
 {
   "common": {
     "name": "owncircle",
-    "version": "0.1.1",
+    "version": "0.2.0",
     "news": {
+      "0.2.0": {
+        "en": "Pairing with the app by QR code. Requires admin 7.8.25 or newer",
+        "de": "Kopplung mit der App per QR-Code. Benötigt admin 7.8.25 oder neuer"
+      },
       "0.1.1": {
         "en": "Connection problems are logged with their reason; messages without a position keep the known values",
         "de": "Verbindungsprobleme stehen mit Grund im Log; Meldungen ohne Position lassen bekannte Werte stehen"
@@ -54,13 +58,16 @@
     ],
     "globalDependencies": [
       {
-        "admin": ">=7.0.0"
+        "admin": ">=7.8.25"
       }
-    ]
+    ],
+    "messagebox": true
   },
   "native": {
     "serverUrl": "",
-    "adapterKey": ""
+    "adapterKey": "",
+    "lanAddress": "",
+    "pairingPort": 8097
   },
   "encryptedNative": [
     "adapterKey"
