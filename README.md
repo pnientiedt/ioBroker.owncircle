@@ -103,8 +103,8 @@ owncircle.0
 - Values are `null` as long as they are unknown, for example before the first position or without a home place.
 - IDs are created from the names. Persons with the same name are numbered (`jane_doe_2`).
 - **The ID of a person follows their name.** After a rename the adapter creates the objects under the new ID,
-  takes over the values, your settings of the states (`common.custom`, for example recording) and the rooms
-  and functions, and deletes the old objects. The log names the old and the new ID.
+  takes over the values, your settings of the states (`common.custom`, for example recording), the rooms
+  and functions and any objects you created below the person, and deletes the old objects. The log names the old and the new ID.
   **Adjust your scripts, aliases and visualisations that use the old ID.** Recorded history stays under the ID
   it was recorded with.
 - A numbered ID only changes when that person is renamed. A rename that leads to the same ID, for example other

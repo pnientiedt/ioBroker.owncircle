@@ -3,6 +3,8 @@ import type { Circle, MemberState } from "./types";
 
 export type StateValue = string | number | boolean | null;
 
+export type State = { val: StateValue; ack: boolean; ts?: number; lc?: number; q?: number };
+
 export type AdapterObject = {
 	type: string;
 	common: { name?: unknown; unit?: unknown; custom?: unknown; role?: unknown; type?: unknown; read?: boolean; write?: boolean };
@@ -14,9 +16,11 @@ export interface AdapterPort {
 	readonly namespace: string;
 	getAdapterObjectsAsync(): Promise<Record<string, AdapterObject>>;
 	extendObject(id: string, obj: AdapterObject): Promise<unknown>;
-	setState(id: string, state: { val: StateValue; ack: boolean }): Promise<unknown>;
+	setState(id: string, state: State): Promise<unknown>;
 	delObject(id: string, options: { recursive: boolean }): Promise<unknown>;
-	getState(id: string): Promise<{ val: StateValue; ack: boolean } | null | undefined>;
+	getState(id: string): Promise<State | null | undefined>;
+	/** The object with this ID and all below it, of every type */
+	getObjectsFrom(id: string): Promise<Record<string, AdapterObject>>;
 	/** Members of all enums (rooms, functions, ...) by enum ID, the members are full IDs */
 	getEnums(): Promise<Record<string, string[]>>;
 	setEnumMembers(id: string, members: string[]): Promise<unknown>;
@@ -49,7 +53,18 @@ const RESERVED_IDS = ["info"];
 type Objects = Map<string, AdapterObject>;
 
 /** A person whose objects have to go from one or more folders to another one */
-type Move = { member: MemberState; sources: string[]; target: string; from: string };
+type Move = {
+	member: MemberState;
+	from: string;
+	target: string;
+	/** The folders that hold the objects of the person right now */
+	folders: string[];
+	/** Per enum the members of the person, as the part of the ID after the folder ("" for the folder itself) */
+	rooms: Map<string, string[]>;
+};
+
+/** js-controller marks a value that it took from the default of the object */
+const DEFAULT_VALUE_QUALITY = 0x20;
 
 /** Maps the members of a circle to ioBroker objects. Calls are executed one after another. */
 export class ObjectWriter {
@@ -193,56 +208,137 @@ export class ObjectWriter {
 		const siblings = (): string[] => [...objects.keys()].filter(id => id.startsWith(prefix)).map(segment);
 		const taken = new Set(siblings().filter(id => !leaving.has(id)));
 
-		const moves: Move[] = [];
-		for (const { member, ids } of misplaced) {
+		// first keep the folders that fit already, only then give out new IDs
+		const planned = misplaced.map(({ member, ids }) => {
 			const fitting = ids.filter(id => fits(objects, id, member.name));
-			const exact = fitting.find(id => segment(id) === toObjectId(member.name, new Set()));
-			const target = exact ?? fitting[0] ?? `${prefix}${toObjectId(member.name, taken)}`;
+			const kept = fitting.find(id => segment(id) === toObjectId(member.name, new Set())) ?? fitting[0];
+			if (kept) {
+				taken.add(segment(kept));
+			}
+			return { member, ids, kept };
+		});
+		const moves: Move[] = [];
+		for (const { member, ids, kept } of planned) {
+			const target = kept ?? `${prefix}${toObjectId(member.name, taken)}`;
 			taken.add(segment(target));
-			const sources = ids.filter(id => id !== target);
-			if (sources.length > 0) {
-				moves.push({ member, sources, target, from: sources[0] });
+			const from = ids.find(id => id !== target);
+			if (from !== undefined) {
+				moves.push({ member, from, target, folders: ids, rooms: new Map() });
 			}
 		}
+		if (moves.length === 0) {
+			return;
+		}
 
-		while (moves.length > 0) {
-			const free = moves.findIndex(move => !moves.some(other => other.sources.includes(move.target)));
-			if (free === -1) {
-				const blocked = moves[0];
+		const rooms = await this.planRooms(moves);
+		const pending = [...moves];
+		const blocks = (other: Move, move: Move): boolean => other !== move && other.folders.includes(move.target);
+		while (pending.length > 0) {
+			let move = pending.find(m => !pending.some(other => blocks(other, m)));
+			let target = move?.target;
+			if (!move) {
+				// every move waits for another one, so following them ends in a circle
+				const seen = new Set<Move>();
+				move = pending[0];
+				while (!seen.has(move)) {
+					seen.add(move);
+					const waiting: Move = move;
+					move = pending.find(other => blocks(other, waiting))!;
+				}
+				// its folders are nobody's target afterwards, so no move gets here twice
 				const used = new Set([...siblings(), ...taken]);
-				const temporary = `${prefix}${toObjectId(`${blocked.member.name} tmp`, used)}`;
-				await this.move(objects, blocked.member, blocked.sources, temporary);
-				blocked.sources = [temporary];
-				continue;
+				target = `${prefix}${toObjectId(`${move.member.name} tmp`, used)}`;
 			}
-			const [{ member, sources, target, from }] = moves.splice(free, 1);
-			await this.move(objects, member, sources, target);
-			const { namespace } = this.adapter;
-			this.adapter.info(
-				`The ID of a person changed from ${namespace}.${from} to ${namespace}.${target}, please adjust your scripts`,
-			);
+
+			const done = await this.move(objects, move, target!, rooms);
+			if (!done || target === move.target) {
+				pending.splice(pending.indexOf(move), 1);
+				const { namespace } = this.adapter;
+				const change = `from ${namespace}.${move.from} to ${namespace}.${move.target}`;
+				this.adapter.info(
+					done
+						? `The ID of a person changed ${change}, please adjust your scripts`
+						: `Not moved ${change}, the objects belong to someone else`,
+				);
+			}
 		}
 	}
 
 	/**
-	 * Create the folder of a person under another ID with the settings, values, rooms and functions of the old
-	 * one, then delete the old one. The old folder stays usable until the new one has everything.
+	 * Note the rooms and functions of the persons who move, before anything is changed. js-controller takes
+	 * deleted IDs out of a cached copy of the enums, which may lag behind, so what the members have to be is
+	 * only taken from these notes.
+	 *
+	 * @returns writes the members of these enums according to the folders the persons have at that moment
 	 */
-	private async move(objects: Objects, member: MemberState, sources: string[], target: string): Promise<void> {
+	private async planRooms(moves: Move[]): Promise<() => Promise<void>> {
+		const full = (id: string): string => `${this.adapter.namespace}.${id}`;
+		const isIn = (id: string, folder: string): boolean => id === folder || id.startsWith(`${folder}.`);
+		const before = await this.adapter.getEnums();
+		for (const [enumId, members] of Object.entries(before)) {
+			for (const move of moves) {
+				const own = members.flatMap(id =>
+					move.folders.map(full).flatMap(folder => (isIn(id, folder) ? id.slice(folder.length) : [])),
+				);
+				if (own.length > 0) {
+					move.rooms.set(enumId, [...new Set(own)]);
+				}
+			}
+		}
+
+		/** All folders that held one of these persons, what is in them is written anew */
+		const touched = new Set<string>();
+		return async () => {
+			moves.forEach(move => move.folders.forEach(folder => touched.add(full(folder))));
+			const current = await this.adapter.getEnums();
+			for (const enumId of new Set(moves.flatMap(move => [...move.rooms.keys()]))) {
+				const now = current[enumId];
+				if (!now) {
+					continue;
+				}
+				const others = [...now, ...before[enumId]].filter(id => ![...touched].some(f => isIn(id, f)));
+				const ours = moves.flatMap(move =>
+					(move.rooms.get(enumId) ?? []).flatMap(rest => move.folders.map(folder => `${full(folder)}${rest}`)),
+				);
+				const members = [...new Set([...others, ...ours])];
+				if (members.length !== now.length || members.some(id => !now.includes(id))) {
+					await this.adapter.setEnumMembers(enumId, members);
+				}
+			}
+		};
+	}
+
+	/**
+	 * Create the folder of a person under another ID with the objects, settings, values, rooms and functions of
+	 * the old one, then delete the old one. The old folder stays usable until the new one has everything.
+	 *
+	 * @returns false without changing anything if one of the folders belongs to someone else
+	 */
+	private async move(
+		objects: Objects,
+		move: Move,
+		target: string,
+		writeRooms: () => Promise<void>,
+	): Promise<boolean> {
+		const { member } = move;
+		const sources = move.folders.filter(folder => folder !== target);
+		for (const folder of [...sources, target]) {
+			const found = await this.adapter.getObjectsFrom(folder);
+			if (found[folder] && found[folder].native.personId !== member.personId) {
+				return false;
+			}
+			for (const [id, object] of Object.entries(found)) {
+				objects.set(id, object);
+			}
+		}
 		const children = (folder: string): string[] =>
 			[...objects.keys()].filter(id => id.startsWith(`${folder}.`)).map(id => id.slice(folder.length + 1));
 		const names = new Set([...Object.keys(STATES), ...sources.flatMap(children)]);
-		/** Full old ID to full new ID */
-		const renamed = new Map<string, string>();
-		const full = (id: string): string => `${this.adapter.namespace}.${id}`;
 
 		await this.write(objects, target, device(member));
-		for (const source of sources) {
-			renamed.set(full(source), full(target));
-		}
-
 		for (const name of names) {
 			const id = `${target}.${name}`;
+			const existed = objects.has(id);
 			// what the new object has already wins over the old ones
 			const found = [...sources, target].flatMap(folder => objects.get(`${folder}.${name}`) ?? []);
 			const definition = (STATES as Record<string, StateDefinition | undefined>)[name];
@@ -260,33 +356,16 @@ export class ObjectWriter {
 			if (Object.keys(custom).length > 0) {
 				common.custom = custom;
 			}
-			await this.write(objects, id, { type: found.at(-1)?.type ?? "state", common, native });
-
-			// the values are there at once, even without a new position
-			if (!(await this.adapter.getState(id))) {
-				for (const source of sources) {
-					const state = await this.adapter.getState(`${source}.${name}`);
-					if (state) {
-						await this.adapter.setState(id, { val: state.val, ack: state.ack });
-						break;
-					}
-				}
-			}
-			for (const source of sources) {
-				renamed.set(full(`${source}.${name}`), full(id));
+			const type = found.at(-1)?.type ?? "state";
+			await this.write(objects, id, { type, common, native });
+			if (type === "state") {
+				await this.copyValue(sources, name, id, existed);
 			}
 		}
 
-		const memberships = new Map<string, string[]>();
-		for (const [enumId, members] of Object.entries(await this.adapter.getEnums())) {
-			const added = members.flatMap(id => renamed.get(id) ?? []);
-			if (added.length > 0) {
-				memberships.set(enumId, added);
-			}
-		}
 		// join before leaving, so that an interruption loses nothing
-		await this.updateEnums(memberships, new Set());
-
+		move.folders = [...sources, target];
+		await writeRooms();
 		for (const source of sources) {
 			// the folder goes last: as long as it exists, the next start finds what is left
 			for (const name of children(source)) {
@@ -296,23 +375,24 @@ export class ObjectWriter {
 			await this.adapter.delObject(source, { recursive: true });
 			objects.delete(source);
 		}
-		// js-controller takes deleted IDs out of a cached copy of the enums, which may not have the new ones yet
-		await this.updateEnums(memberships, new Set(renamed.keys()));
+		move.folders = [target];
+		await writeRooms();
+		return true;
 	}
 
-	/** Add members to enums and remove others, only writing enums that change */
-	private async updateEnums(added: Map<string, string[]>, removed: Set<string>): Promise<void> {
-		if (added.size === 0) {
+	/** Copy a value with its times and quality, so that it is there at once, even without a new position */
+	private async copyValue(sources: string[], name: string, id: string, existed: boolean): Promise<void> {
+		const own = await this.adapter.getState(id);
+		// a new object may have got its default value already, that one does not count
+		if (existed && own && own.q !== DEFAULT_VALUE_QUALITY) {
 			return;
 		}
-		const enums = await this.adapter.getEnums();
-		for (const [enumId, ids] of added) {
-			const old = enums[enumId];
-			if (old) {
-				const members = [...new Set([...old, ...ids])].filter(id => !removed.has(id));
-				if (members.length !== old.length || members.some(id => !old.includes(id))) {
-					await this.adapter.setEnumMembers(enumId, members);
-				}
+		for (const source of sources) {
+			const state = await this.adapter.getState(`${source}.${name}`);
+			if (state) {
+				const { val, ack, ts, lc, q } = state;
+				await this.adapter.setState(id, { val, ack, ts, lc, q });
+				return;
 			}
 		}
 	}

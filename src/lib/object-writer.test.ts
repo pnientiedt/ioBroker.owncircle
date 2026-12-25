@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ObjectWriter } from "./object-writer";
+import { ObjectWriter, type AdapterObject } from "./object-writer";
 import { FakeAdapter } from "./test-support/fake-adapter";
 import { member } from "./test-support/members";
 import type { MemberState } from "./types";
@@ -443,13 +443,19 @@ describe("the ID follows the name", () => {
 	});
 
 	/** Stop after every single change once, then start again */
-	async function interrupted(run: () => Promise<void>, check: () => void, next: MemberState[]): Promise<void> {
+	async function interrupted(
+		run: () => Promise<void>,
+		check: () => void,
+		next: MemberState[],
+		setup: () => Promise<void> = () => Promise.resolve(),
+	): Promise<void> {
 		for (let changes = 0; ; changes++) {
 			adapter = new FakeAdapter();
 			writer = new ObjectWriter(adapter);
 			await writer.applySnapshot(circle, [anna, ben]);
 			configure("familie.anna", "a");
 			configure("familie.ben", "b");
+			await setup();
 			adapter.changesLeft = changes;
 			const completed = await run().then(
 				() => true,
@@ -507,5 +513,125 @@ describe("the ID follows the name", () => {
 		await writer.removeMember("p1");
 
 		expect(folders()).toEqual(["familie.ben"]);
+	});
+
+	/** B has been renamed from Ben to Bea, but the adapter stopped when only the new folder existed */
+	async function halfMoved(id: string, personId: string, name: string): Promise<void> {
+		await adapter.extendObject(id, { type: "device", common: { name }, native: { personId } });
+	}
+
+	it("does not give a person the folder another one already has half of", async () => {
+		await halfMoved("familie.bea", "p2", "Bea");
+
+		await new ObjectWriter(adapter).applySnapshot(circle, [
+			{ ...anna, name: "Bea" },
+			{ ...ben, name: "Bea" },
+		]);
+
+		expect(folders().sort()).toEqual(["familie.bea", "familie.bea_2"]);
+		expect([personAt("familie.bea_2"), personAt("familie.bea")]).toEqual(["p1", "p2"]);
+		expectConfigured("familie.bea_2", "a");
+		expectConfigured("familie.bea", "b");
+	});
+
+	it("ends if the first blocked person only waits for others who take each other's ID", async () => {
+		const cy = member({ personId: "p3", name: "Cy" });
+		await writer.applySnapshot(circle, [anna, ben, cy]);
+		configure("familie.cy", "c");
+		await halfMoved("familie.cid", "p3", "Cid");
+		// stops a move that would go on for ever
+		adapter.changesLeft = 1000;
+
+		await new ObjectWriter(adapter).applySnapshot(circle, [
+			{ ...ben, name: "Cid" },
+			{ ...anna, name: "Cy" },
+			{ ...cy, name: "Anna" },
+		]);
+
+		expect(folders().sort()).toEqual(["familie.anna", "familie.cid", "familie.cy"]);
+		expect([personAt("familie.cid"), personAt("familie.cy"), personAt("familie.anna")]).toEqual(["p2", "p1", "p3"]);
+		expectConfigured("familie.cid", "b");
+		expectConfigured("familie.cy", "a");
+		expectConfigured("familie.anna", "c");
+	});
+
+	const shared = () => [...adapter.enums.get("enum.rooms.all")!].sort();
+	const share = () =>
+		adapter.enums.set("enum.rooms.all", [full("familie.anna"), full("familie.anna.place"), full("familie.ben")]);
+	const sharedAfterSwap = [full("familie.anna"), full("familie.ben"), full("familie.ben.place")];
+
+	it("keeps both in a room they share when they swap, whatever copy js-controller removes from", async () => {
+		share();
+		adapter.staleEnums = new Map(adapter.enums);
+
+		await new ObjectWriter(adapter).applySnapshot(circle, swapped);
+
+		expectSwapped();
+		expect(shared()).toEqual(sharedAfterSwap);
+	});
+
+	it("keeps both in a shared room if the adapter stops in the middle of a swap", async () => {
+		await interrupted(
+			() => {
+				share();
+				return writer.applySnapshot(circle, swapped);
+			},
+			() => expect(shared()).toEqual(sharedAfterSwap),
+			swapped,
+		);
+	});
+
+	/** Objects the user or another program created below a person */
+	async function addOwnObjects(): Promise<void> {
+		const own = async (id: string, type: string, common: AdapterObject["common"]) =>
+			adapter.extendObject(`familie.anna.${id}`, { type, common, native: {} });
+		await own("note", "state", { name: "Note", role: "text", write: true, custom: { "history.0": {} } });
+		await own("extra", "channel", { name: "Extra" });
+		await own("extra.flag", "state", { name: "Flag", def: false } as AdapterObject["common"]);
+		await own("files", "meta", { name: "Files" });
+		await adapter.setState("familie.anna.note", { val: "hello", ack: false, ts: 111, lc: 99, q: 1 });
+		await adapter.setState("familie.anna.extra.flag", { val: true, ack: true, ts: 222, lc: 222, q: 0 });
+		adapter.enums.set("enum.rooms.own", [full("familie.anna.note"), full("familie.anna.extra")]);
+	}
+
+	function expectOwnObjects(): void {
+		expect(adapter.object("familie.annika.note")).toMatchObject({
+			type: "state",
+			common: { name: "Note", role: "text", write: true, custom: { "history.0": {} } },
+		});
+		expect(adapter.object("familie.annika.extra")).toMatchObject({ type: "channel", common: { name: "Extra" } });
+		expect(adapter.object("familie.annika.files")).toMatchObject({ type: "meta", common: { name: "Files" } });
+		expect(adapter.state("familie.annika.note")).toEqual({ val: "hello", ack: false, ts: 111, lc: 99, q: 1 });
+		expect(adapter.state("familie.annika.extra.flag")).toEqual({ val: true, ack: true, ts: 222, lc: 222, q: 0 });
+		expect([...adapter.enums.get("enum.rooms.own")!].sort()).toEqual([
+			full("familie.annika.extra"),
+			full("familie.annika.note"),
+		]);
+		expect(under(adapter.ids(), "familie.anna")).toEqual([]);
+	}
+
+	it("takes own objects below a person along, with values, their times and quality", async () => {
+		await addOwnObjects();
+
+		await writer.applyMember(renamed);
+
+		expectOwnObjects();
+	});
+
+	it("loses no own object if the adapter stops in the middle of a rename", async () => {
+		await interrupted(() => writer.applyMember(renamed), expectOwnObjects, [renamed, ben], addOwnObjects);
+	});
+
+	it("does not touch a folder that turns out to belong to someone else", async () => {
+		const foreign = { type: "device", common: { name: "Other" }, native: { personId: "other" } };
+		const read = adapter.getObjectsFrom.bind(adapter);
+		adapter.getObjectsFrom = async id => (id === "familie.annika" ? { [id]: foreign } : read(id));
+
+		await writer.applyMember(renamed);
+
+		expect(adapter.object("familie.annika")).toBeUndefined();
+		expect(personAt("familie.anna")).toBe("p1");
+		expectConfigured("familie.anna", "a");
+		expect(adapter.log).toEqual([expect.stringContaining("familie.annika")]);
 	});
 });

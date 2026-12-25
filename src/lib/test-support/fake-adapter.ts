@@ -1,4 +1,7 @@
-import type { AdapterObject, AdapterPort, StateValue } from "../object-writer";
+import type { AdapterObject, AdapterPort, State } from "../object-writer";
+
+/** The types js-controller returns as objects of an adapter */
+const ADAPTER_TYPES = ["folder", "device", "channel", "state"];
 
 /** In-memory replacement for the parts of the adapter that ObjectWriter uses. */
 export class FakeAdapter implements AdapterPort {
@@ -15,12 +18,21 @@ export class FakeAdapter implements AdapterPort {
 		["info", { type: "channel", common: { name: "Information" }, native: {} }],
 		["info.connection", { type: "state", common: { name: "Connected" }, native: {} }],
 	]);
-	private readonly states = new Map<string, { val: StateValue; ack: boolean }>();
+	private readonly states = new Map<string, State>();
 
 	getAdapterObjectsAsync(): Promise<Record<string, AdapterObject>> {
 		return Promise.resolve(
-			Object.fromEntries([...this.objects].map(([id, o]) => [`${this.namespace}.${id}`, structuredClone(o)])),
+			Object.fromEntries(
+				[...this.objects]
+					.filter(([, o]) => ADAPTER_TYPES.includes(o.type))
+					.map(([id, o]) => [`${this.namespace}.${id}`, structuredClone(o)]),
+			),
 		);
+	}
+
+	getObjectsFrom(id: string): Promise<Record<string, AdapterObject>> {
+		const found = [...this.objects].filter(([key]) => key === id || key.startsWith(`${id}.`));
+		return Promise.resolve(structuredClone(Object.fromEntries(found)));
 	}
 
 	extendObject(id: string, obj: AdapterObject): Promise<unknown> {
@@ -33,10 +45,15 @@ export class FakeAdapter implements AdapterPort {
 		}
 		this.objects.set(id, { type: obj.type, common, native: { ...old?.native, ...obj.native } });
 		this.objectWrites++;
+		// js-controller sets the default of a state that has no value yet
+		const def = (common as { def?: State["val"] }).def;
+		if (def !== undefined && !this.states.has(id)) {
+			this.states.set(id, { val: def, ack: true, q: 0x20 });
+		}
 		return Promise.resolve();
 	}
 
-	setState(id: string, state: { val: StateValue; ack: boolean }): Promise<unknown> {
+	setState(id: string, state: State): Promise<unknown> {
 		this.change();
 		if (!this.objects.has(id)) {
 			throw new Error(`state without object: ${id}`);
@@ -45,7 +62,7 @@ export class FakeAdapter implements AdapterPort {
 		return Promise.resolve();
 	}
 
-	getState(id: string): Promise<{ val: StateValue; ack: boolean } | null> {
+	getState(id: string): Promise<State | null> {
 		return Promise.resolve(this.states.get(id) ?? null);
 	}
 
@@ -94,11 +111,11 @@ export class FakeAdapter implements AdapterPort {
 		return this.objects.get(id);
 	}
 
-	state(id: string): { val: StateValue; ack: boolean } | undefined {
+	state(id: string): State | undefined {
 		return this.states.get(id);
 	}
 
-	val(id: string): StateValue | undefined {
+	val(id: string): State["val"] | undefined {
 		return this.states.get(id)?.val;
 	}
 

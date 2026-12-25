@@ -268,6 +268,19 @@ tests.integration(path.join(__dirname, ".."), {
 					}
 					await configure(harness, id, room);
 				}
+				// the user's own objects below a person, one of a type the adapter does not list as its own
+				await harness.objects.setObjectAsync(at("jane_doe.note"), {
+					type: "state",
+					common: { name: "Note", role: "text", type: "string", read: true, write: true },
+					native: {},
+				});
+				await harness.objects.setObjectAsync(at("jane_doe.files"), {
+					type: "meta",
+					common: { name: "Files", type: "meta.user" },
+					native: {},
+				});
+				const note = { val: "hello", ack: false, ts: 1_700_000_000_000, lc: 1_600_000_000_000, q: 1 };
+				await harness.states.setStateAsync(at("jane_doe.note"), note);
 
 				await start(harness, circle.env);
 
@@ -280,6 +293,11 @@ tests.integration(path.join(__dirname, ".."), {
 					});
 					const folders = rows.map(row => row.id).filter(id => id.split(".").length === 4);
 					assert.deepStrictEqual(folders.sort(), [at("jane_doe"), at("john_roe")]);
+					// Jane Doe's own objects went with the person, who is now called John Roe
+					assert.strictEqual((await harness.objects.getObjectAsync(at("john_roe.files")))?.type, "meta");
+					assert.ok(!(await harness.objects.getObjectAsync(at("jane_doe.files"))));
+					const { val, ack, ts, lc, q } = await harness.states.getStateAsync(at("john_roe.note"));
+					assert.deepStrictEqual({ val, ack, ts, lc, q }, note);
 				});
 			});
 		});
