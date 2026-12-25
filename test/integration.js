@@ -1,5 +1,5 @@
 const assert = require("node:assert");
-const { createCipheriv, randomBytes } = require("node:crypto");
+const { createCipheriv, createDecipheriv, randomBytes } = require("node:crypto");
 const { createServer } = require("node:http");
 const { createServer: createTcpServer } = require("node:net");
 const path = require("node:path");
@@ -15,6 +15,14 @@ function seal(k, value) {
 	cipher.setAAD(Buffer.from("owncircle-pair-v1"));
 	const encrypted = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
 	return Buffer.concat([nonce, encrypted, cipher.getAuthTag()]).toString("base64url");
+}
+
+/** Reverses the encryption of js-controller for values in the instance configuration */
+function decrypt(secret, value) {
+	const [method, iv, data] = value.split(":");
+	assert.strictEqual(method, "$/aes-192-cbc");
+	const decipher = createDecipheriv("aes-192-cbc", Buffer.from(secret, "hex"), Buffer.from(iv, "hex"));
+	return Buffer.concat([decipher.update(Buffer.from(data, "hex")), decipher.final()]).toString();
 }
 
 const freePort = () =>
@@ -94,8 +102,11 @@ tests.integration(path.join(__dirname, ".."), {
 				assert.strictEqual(native.lanAddress, "192.168.0.2");
 				assert.strictEqual(native.pairingPort, port);
 				// stored encrypted, like a key that has been entered by hand
-				assert.ok(native.adapterKey.length > 0);
+				const config = await harness.objects.getObjectAsync("system.config");
 				assert.notStrictEqual(native.adapterKey, KEY);
+				assert.strictEqual(decrypt(config.native.secret, native.adapterKey), KEY);
+
+				await assert.rejects(fetch(`http://127.0.0.1:${port}/pair`, { method: "POST" }), /fetch failed/);
 			});
 		});
 	},

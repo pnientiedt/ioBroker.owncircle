@@ -18,6 +18,17 @@ export function isPrivateIpv4(address: string): boolean {
 	return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
 }
 
+/**
+ * Whether a connection comes from this host or the local network. Behind a Docker port mapping this may be
+ * the address of the gateway, which is a private one as well.
+ *
+ * @param address - remote address of the connection, IPv4 may be given as mapped IPv6
+ */
+export function isLocalSource(address: string | undefined): boolean {
+	const plain = address?.replace(/^::ffff:/i, "") ?? "";
+	return plain === "::1" || (isIPv4(plain) && plain.startsWith("127.")) || isPrivateIpv4(plain);
+}
+
 export function localAddresses(interfaces: Interfaces): string[] {
 	return Object.entries(interfaces)
 		.filter(([name]) => !VIRTUAL.test(name))

@@ -7,7 +7,15 @@ type Item = { type: string; command?: string; jsonData?: string; sendFirstByClic
 
 const read = (file: string): unknown => JSON.parse(readFileSync(join(__dirname, "../..", file), "utf8"));
 const { items } = read("admin/jsonConfig.json") as { items: Record<string, Item> };
-const io = read("io-package.json") as { common: { messagebox?: boolean }; native: Record<string, unknown> };
+const io = read("io-package.json") as {
+	common: {
+		messagebox?: boolean;
+		globalDependencies: Record<string, string>[];
+		news: Record<string, Record<string, string>>;
+		version: string;
+	};
+	native: Record<string, unknown>;
+};
 
 /** The admin interface evaluates `jsonData` as a template literal */
 function sent(item: Item, data: Record<string, unknown>, href = "http://192.168.0.9:8081/#tab"): unknown {
@@ -25,6 +33,13 @@ describe("settings page", () => {
 		expect(button.sendFirstByClick?.de).toBe("Mit App koppeln");
 		expect(status).toMatchObject({ type: "textSendTo", command: "pairingStatus" });
 		expect(io.common.messagebox).toBe(true);
+	});
+
+	it("requires an admin that can show the page", () => {
+		// qrCodeSendTo and `_href` in `jsonData` are both available from 7.8.25 on
+		expect(io.common.globalDependencies).toContainEqual({ admin: ">=7.8.25" });
+		expect(io.common.news[io.common.version].en).toContain("7.8.25");
+		expect(io.common.news[io.common.version].de).toContain("7.8.25");
 	});
 
 	it("sends the values as entered, also before they are saved", () => {

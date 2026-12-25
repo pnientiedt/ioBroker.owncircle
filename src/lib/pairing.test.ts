@@ -1,7 +1,8 @@
-import { createServer, type AddressInfo } from "node:net";
+import { createServer, Server, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Interfaces } from "./addresses";
 import { Pairing } from "./pairing";
+import { PairingServer } from "./pairing-server";
 import { ADAPTER_KEY as KEY } from "./test-support/key";
 import { seal, SERVER_URL, VECTOR } from "./test-support/pairing";
 
@@ -74,6 +75,20 @@ describe("Pairing.start", () => {
 	it("uses port 8097 when none is given", async () => {
 		const { pairing } = create();
 		expect(parse(await pairing.start({})).addresses).toEqual(["http://192.168.0.2:8097/pair"]);
+	});
+
+	it.each([
+		["an invalid address", (port: number) => ({ lanAddress: "192.168.0.", port })],
+		["an invalid port", () => ({ port: 99999 })],
+	])("closes the previous pairing when the next one has %s", async (_name, message) => {
+		const { pairing, save } = create();
+		const port = await freePort();
+		const { k } = parse(await pairing.start({ port }));
+		expect(await pairing.start(message(port))).toBe("");
+		await expect(
+			fetch(`http://127.0.0.1:${port}/pair`, { method: "POST", body: seal(k, VECTOR.plaintext) }),
+		).rejects.toThrow();
+		expect(save).not.toHaveBeenCalled();
 	});
 
 	it.each([0, -1, 65536, 1.5, "abc"])("shows no code for the port %j", async port => {
@@ -169,5 +184,62 @@ describe("Pairing.status", () => {
 		expect((await pairing.status({ port })).style).toBeUndefined();
 		const response = await fetch(`http://127.0.0.1:${port}/pair`, { method: "POST", body: seal(k, VECTOR.plaintext) });
 		expect(response.status).toBe(204);
+	});
+
+	it.each([
+		["another address", (port: number) => ({ lanAddress: "192.168.0.9", port })],
+		["an invalid address", (port: number) => ({ lanAddress: "192", port })],
+		["another port", (port: number) => ({ port: port === 9000 ? 9001 : 9000 })],
+	])("closes an open pairing when the settings show %s", async (_name, message) => {
+		const { pairing } = create();
+		const port = await freePort();
+		await pairing.start({ port });
+		await pairing.status(message(port));
+		await expect(fetch(`http://127.0.0.1:${port}/pair`, { method: "POST" })).rejects.toThrow();
+	});
+
+	it("never listens on the port itself", async () => {
+		const { pairing } = create();
+		const port = await freePort();
+		const listen = vi.spyOn(Server.prototype, "listen");
+		await pairing.status({ port });
+		expect(listen).not.toHaveBeenCalled();
+		listen.mockRestore();
+	});
+
+	it.each([
+		["EACCES", "permission"],
+		["EADDRINUSE", "in use"],
+	])("tells why the port could not be opened: %s", async (code, words) => {
+		const { pairing, log } = create();
+		const port = await freePort();
+		const open = vi
+			.spyOn(PairingServer.prototype, "open")
+			.mockRejectedValueOnce(Object.assign(new Error(`listen ${code}`), { code }));
+		expect(await pairing.start({ port })).toBe("");
+		expect(log.warn).toHaveBeenCalledWith(expect.stringContaining(words));
+		open.mockRestore();
+	});
+
+	it("keeps saying that the permission is missing until a code can be shown", async () => {
+		const { pairing } = create();
+		const port = await freePort();
+		const open = vi
+			.spyOn(PairingServer.prototype, "open")
+			.mockRejectedValueOnce(Object.assign(new Error("listen EACCES"), { code: "EACCES" }));
+		await pairing.start({ port });
+		open.mockRestore();
+		const status = await pairing.status({ port });
+		expect(status.text).toContain("permission");
+		expect(status.text).not.toContain("in use");
+		expect(status.style).toEqual({ color: "red" });
+		await pairing.start({ port });
+		expect((await pairing.status({ port })).style).toBeUndefined();
+	});
+
+	it("warns that low ports often need a permission", async () => {
+		const { pairing } = create();
+		expect((await pairing.status({ port: 81 })).text).toContain("1024");
+		expect((await pairing.status({ port: await freePort() })).text).not.toContain("1024");
 	});
 });

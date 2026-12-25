@@ -1,5 +1,5 @@
 /** Pairing with the app, as offered in the settings of the adapter. */
-import { createServer } from "node:net";
+import { connect } from "node:net";
 import { isPrivateIpv4, pairingAddresses, type AddressProblem, type Interfaces } from "./addresses";
 import { describeError } from "./describe-error";
 import { PairingServer, type PairingSettings } from "./pairing-server";
@@ -19,11 +19,11 @@ export type PairingDeps = {
 /** Content of the text above the button */
 export type PairingStatus = { text: string; style?: { color: string } };
 
-type Problem = AddressProblem | "invalidPort" | "portBusy";
+type Problem = AddressProblem | "invalidPort" | "portBusy" | "portDenied";
 
 type Plan = { lanAddress: string; port: number } & ({ addresses: string[] } | { problem: Problem });
 
-type Texts = Record<Problem | "ready" | "suggestion", string>;
+type Texts = Record<Problem | "ready" | "suggestion" | "lowPort", string>;
 
 const TEXTS: Record<"en" | "de", Texts> = {
 	en: {
@@ -35,6 +35,8 @@ const TEXTS: Record<"en" | "de", Texts> = {
 		invalidPort: "The port must be a number between 1 and 65535.",
 		noAddress: "No local IPv4 address found. Please enter the “Address of this ioBroker in the home network” below.",
 		portBusy: "Port %s is in use. Please choose another pairing port.",
+		portDenied: "No permission to open port %s. Please choose another pairing port, 1024 or higher.",
+		lowPort: "Ports below 1024 often need a permission. If no code appears, choose 1024 or higher.",
 	},
 	de: {
 		ready: "Scanne den Code innerhalb von 5 Minuten mit der OwnCircle-App. Handy und ioBroker müssen im selben Netz sein. Adressen im Code: %s",
@@ -45,6 +47,8 @@ const TEXTS: Record<"en" | "de", Texts> = {
 		invalidPort: "Der Port muss eine Zahl zwischen 1 und 65535 sein.",
 		noAddress: "Keine lokale IPv4-Adresse gefunden. Bitte unten die „Adresse dieses ioBroker im Heimnetz“ eintragen.",
 		portBusy: "Port %s ist belegt. Bitte einen anderen Kopplungsport wählen.",
+		portDenied: "Keine Berechtigung, Port %s zu öffnen. Bitte einen anderen Kopplungsport ab 1024 wählen.",
+		lowPort: "Ports unter 1024 brauchen oft eine Berechtigung. Erscheint kein Code, einen ab 1024 wählen.",
 	},
 };
 
@@ -53,6 +57,8 @@ export class Pairing {
 	private readonly server: PairingServer;
 	/** Settings of the open code, saved together with what the app sends */
 	private used = { lanAddress: "", pairingPort: DEFAULT_PORT };
+	/** Port that could not be opened for lack of permission, this cannot be found out without trying */
+	private deniedPort: number | undefined;
 	/** Requests are handled one after the other */
 	private queue: Promise<unknown> = Promise.resolve();
 
@@ -76,25 +82,35 @@ export class Pairing {
 		return this.inOrder(async () => {
 			const plan = this.plan(message);
 			if ("problem" in plan) {
+				// an earlier code is no longer shown, so its pairing must not stay open
+				await this.server.close();
 				this.deps.log.warn(`Pairing is not possible: ${TEXTS.en[plan.problem].replace("%s", String(plan.port))}`);
 				return "";
 			}
 			try {
 				const { key, port } = await this.server.open(plan.port);
 				this.used = { lanAddress: plan.lanAddress, pairingPort: port };
+				this.deniedPort = undefined;
 				const addresses = plan.addresses.map(
 					address => `&u=${encodeURIComponent(`http://${address}:${port}/pair`)}`,
 				);
 				return `owncircle://pair?v=1${addresses.join("")}&k=${key}`;
 			} catch (error) {
-				this.deps.log.warn(`Pairing is not possible: ${describeError(error)}`);
+				const code = (error as NodeJS.ErrnoException).code;
+				const problem = code === "EACCES" ? "portDenied" : code === "EADDRINUSE" ? "portBusy" : undefined;
+				if (problem === "portDenied") {
+					this.deniedPort = plan.port;
+				}
+				const reason = problem ? TEXTS.en[problem].replace("%s", String(plan.port)) : describeError(error);
+				this.deps.log.warn(`Pairing is not possible: ${reason}`);
 				return "";
 			}
 		});
 	}
 
 	/**
-	 * What the user has to know before pressing the button.
+	 * What the user has to know before pressing the button. The port is not opened for this. An open pairing
+	 * is closed if the settings differ from those of its code.
 	 *
 	 * @param message - like for `start`, and `adminUrl` with the address of the settings page
 	 */
@@ -102,6 +118,10 @@ export class Pairing {
 		return this.inOrder(async () => {
 			const texts = TEXTS[(await this.deps.language()) === "de" ? "de" : "en"];
 			const plan = this.plan(message);
+			const same = plan.lanAddress === this.used.lanAddress && plan.port === this.used.pairingPort;
+			if ("problem" in plan || !same) {
+				await this.server.close();
+			}
 			const problem = (key: Problem, ...extra: string[]): PairingStatus => ({
 				text: [texts[key].replace("%s", String(plan.port)), ...extra].join(" "),
 				style: { color: "red" },
@@ -112,10 +132,14 @@ export class Pairing {
 					? problem(plan.problem, texts.suggestion.replace("%s", host))
 					: problem(plan.problem);
 			}
-			if (this.server.port !== plan.port && !(await isFree(plan.port))) {
+			if (this.deniedPort === plan.port) {
+				return problem("portDenied");
+			}
+			if (!this.server.isOpen && (await isListening(plan.port))) {
 				return problem("portBusy");
 			}
-			return { text: texts.ready.replace("%s", plan.addresses.join(", ")) };
+			const ready = texts.ready.replace("%s", plan.addresses.join(", "));
+			return { text: plan.port < 1024 ? `${ready} ${texts.lowPort}` : ready };
 		});
 	}
 
@@ -150,10 +174,16 @@ function hostOf(url: unknown): string {
 	}
 }
 
-function isFree(port: number): Promise<boolean> {
+/** Whether something on this host accepts connections on the port, found out without opening it */
+function isListening(port: number): Promise<boolean> {
 	return new Promise(resolve => {
-		const server = createServer();
-		server.once("error", () => resolve(false));
-		server.listen(port, "0.0.0.0", () => server.close(() => resolve(true)));
+		const socket = connect({ port, host: "127.0.0.1" });
+		const done = (listening: boolean): void => {
+			socket.destroy();
+			resolve(listening);
+		};
+		socket.setTimeout(500, () => done(false));
+		socket.once("connect", () => done(true));
+		socket.once("error", () => done(false));
 	});
 }

@@ -1,7 +1,8 @@
 /** The HTTP port through which the app hands over the settings. It is only open during a pairing. */
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
+import { isLocalSource } from "./addresses";
 import { describeError } from "./describe-error";
 import { openPairingBody, type PairingSettings } from "./pairing-payload";
 
@@ -10,13 +11,22 @@ export type { PairingSettings };
 export const LIFETIME_MS = 300_000;
 const MAX_FAILURES = 10;
 const MAX_BODY_BYTES = 4096;
+const IDLE_TIMEOUT_MS = 3_000;
 const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_CONNECTIONS = 10;
+const MAX_CONNECTIONS_PER_ADDRESS = 3;
 
 export type PairingServerDeps = {
 	/** Take over the received settings */
 	apply(settings: PairingSettings): Promise<void>;
 	log: Record<"info" | "warn", (text: string) => void>;
 	lifetimeMs?: number;
+	/** A connection without traffic is closed after this time */
+	idleMs?: number;
+	/** Time a connection has for its whole request */
+	requestMs?: number;
+	/** Whether a connection from this address is allowed */
+	accepts?(address: string | undefined): boolean;
 };
 
 type Pairing = {
@@ -24,6 +34,8 @@ type Pairing = {
 	key: Buffer;
 	port: number;
 	failures: number;
+	/** Open connections with their time limit, the oldest first */
+	connections: Map<Socket, NodeJS.Timeout>;
 	timer?: NodeJS.Timeout;
 	/** Settings that are being taken over right now, resolves when the answer has been sent */
 	handover?: Promise<void>;
@@ -54,16 +66,9 @@ export class PairingServer {
 	 */
 	async open(port: number): Promise<{ key: string; port: number }> {
 		await this.close();
-		const server = createServer(
-			{
-				requestTimeout: REQUEST_TIMEOUT_MS,
-				headersTimeout: REQUEST_TIMEOUT_MS,
-				connectionsCheckingInterval: 1_000,
-			},
-			(request, response) => void this.handle(pairing, request, response),
-		);
-		server.maxConnections = 10;
-		const pairing: Pairing = { server, key: randomBytes(32), port, failures: 0 };
+		const server = createServer((request, response) => void this.handle(pairing, request, response));
+		const pairing: Pairing = { server, key: randomBytes(32), port, failures: 0, connections: new Map() };
+		server.on("connection", (socket: Socket) => this.admit(pairing, socket));
 		await new Promise<void>((resolve, reject) => {
 			server.once("error", reject);
 			server.listen(port, "0.0.0.0", () => {
@@ -93,6 +98,41 @@ export class PairingServer {
 		pairing.server.closeAllConnections();
 	}
 
+	/**
+	 * Limit what a single device can hold: rather than refusing a new connection, the oldest one is closed,
+	 * so that idle connections cannot keep the app out.
+	 */
+	private admit(pairing: Pairing, socket: Socket): void {
+		const address = socket.remoteAddress;
+		if (!(this.deps.accepts ?? isLocalSource)(address)) {
+			socket.destroy();
+			return;
+		}
+		const open = [...pairing.connections.keys()].filter(other => !other.destroyed);
+		const same = open.filter(other => other.remoteAddress === address);
+		if (same.length >= MAX_CONNECTIONS_PER_ADDRESS) {
+			same[0].destroy();
+		} else if (open.length >= MAX_CONNECTIONS) {
+			open[0].destroy();
+		}
+		socket.setTimeout(this.deps.idleMs ?? IDLE_TIMEOUT_MS, () => socket.destroy());
+		pairing.connections.set(
+			socket,
+			setTimeout(() => socket.destroy(), this.deps.requestMs ?? REQUEST_TIMEOUT_MS),
+		);
+		socket.once("close", () => {
+			clearTimeout(pairing.connections.get(socket));
+			pairing.connections.delete(socket);
+		});
+	}
+
+	/** The connection that delivers the settings is no longer limited */
+	private keep(pairing: Pairing, socket: Socket): void {
+		clearTimeout(pairing.connections.get(socket));
+		pairing.connections.delete(socket);
+		socket.setTimeout(0);
+	}
+
 	/** No new connections, the key is not used again */
 	private stopListening(pairing: Pairing): void {
 		if (this.current !== pairing) {
@@ -105,6 +145,10 @@ export class PairingServer {
 
 	private async handle(pairing: Pairing, request: IncomingMessage, response: ServerResponse): Promise<void> {
 		const body = await readBody(request);
+		if (body === null) {
+			// cut off before it was complete, that is no attempt
+			return;
+		}
 		if (this.current !== pairing || pairing.handover) {
 			return answer(response, 400);
 		}
@@ -115,6 +159,7 @@ export class PairingServer {
 		if (!settings) {
 			return this.refuse(pairing, response);
 		}
+		this.keep(pairing, request.socket);
 		// starts in the next tick, so that `close` already knows about it
 		pairing.handover = Promise.resolve().then(() => this.takeOver(pairing, settings, response));
 		await pairing.handover;
@@ -147,8 +192,8 @@ export class PairingServer {
 	}
 }
 
-/** The body as text, undefined if it is too large or incomplete */
-function readBody(request: IncomingMessage): Promise<string | undefined> {
+/** The body as text, undefined if it is too large, null if the connection ended before it was complete */
+function readBody(request: IncomingMessage): Promise<string | undefined | null> {
 	return new Promise(resolve => {
 		const chunks: Buffer[] = [];
 		let size = 0;
@@ -161,8 +206,8 @@ function readBody(request: IncomingMessage): Promise<string | undefined> {
 			}
 		});
 		request.on("end", () => resolve(Buffer.concat(chunks).toString("latin1")));
-		request.on("error", () => resolve(undefined));
-		request.on("close", () => resolve(undefined));
+		request.on("error", () => resolve(null));
+		request.on("close", () => resolve(null));
 	});
 }
 

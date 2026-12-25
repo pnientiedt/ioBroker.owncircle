@@ -1,4 +1,4 @@
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PairingServer, type PairingSettings } from "./pairing-server";
 import { ADAPTER_KEY as KEY } from "./test-support/key";
@@ -12,10 +12,37 @@ afterEach(async () => {
 	server = undefined;
 });
 
-function create(options: { lifetimeMs?: number; apply?: (settings: PairingSettings) => Promise<void> } = {}) {
+type Options = {
+	lifetimeMs?: number;
+	idleMs?: number;
+	requestMs?: number;
+	accepts?: (address: string | undefined) => boolean;
+	apply?: (settings: PairingSettings) => Promise<void>;
+};
+
+const sockets: Socket[] = [];
+afterEach(() => sockets.splice(0).forEach(socket => socket.destroy()));
+
+/** A connection that sends what it is given and then nothing; `closed` tells whether the server ended it */
+async function idle(port: number, text = ""): Promise<{ socket: Socket; closed: () => boolean }> {
+	const socket = connect(port, "127.0.0.1");
+	sockets.push(socket);
+	let ended = false;
+	socket.on("error", () => {});
+	socket.on("close", () => (ended = true));
+	socket.resume();
+	await new Promise(resolve => socket.once("connect", resolve));
+	socket.write(text);
+	await new Promise(resolve => setTimeout(resolve, 5));
+	return { socket, closed: () => ended };
+}
+
+const PARTIAL = "POST /pair HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc";
+
+function create(options: Options = {}) {
 	const apply = vi.fn(options.apply ?? (() => Promise.resolve()));
 	const log = { info: vi.fn(), warn: vi.fn() };
-	server = new PairingServer({ apply, log, lifetimeMs: options.lifetimeMs });
+	server = new PairingServer({ ...options, apply, log });
 	return { server, apply, log };
 }
 
@@ -133,6 +160,61 @@ describe("PairingServer", () => {
 		await new Promise(resolve => setTimeout(resolve, 20));
 		await server.close();
 		expect(server.isOpen).toBe(false);
+	});
+
+	it("closes a connection that stays idle", async () => {
+		const { server, port } = await opened({ idleMs: 40 });
+		const { closed } = await idle(port);
+		await vi.waitFor(() => expect(closed()).toBe(true), 1000);
+		expect(server.isOpen).toBe(true);
+	});
+
+	it("ends a request that takes too long, although data keeps coming", async () => {
+		const { port } = await opened({ idleMs: 200, requestMs: 150 });
+		const { socket, closed } = await idle(port, PARTIAL);
+		const drip = setInterval(() => socket.write("a"), 20);
+		const started = Date.now();
+		await vi.waitFor(() => expect(closed()).toBe(true), 1000);
+		clearInterval(drip);
+		expect(Date.now() - started).toBeLessThan(600);
+	});
+
+	it("keeps only a few connections of one address, the oldest one has to go", async () => {
+		const { port } = await opened();
+		const connections: Awaited<ReturnType<typeof idle>>[] = [];
+		for (let i = 0; i < 4; i++) {
+			connections.push(await idle(port));
+		}
+		await vi.waitFor(() => expect(connections[0].closed()).toBe(true));
+		expect(connections.slice(1).map(c => c.closed())).toEqual([false, false, false]);
+	});
+
+	it("cannot be blocked with idle or unfinished requests", async () => {
+		const { server, key, post, port } = await opened();
+		for (let i = 0; i < 25; i++) {
+			await idle(port, i % 2 ? PARTIAL : "");
+		}
+		// connections that were cut off are no failed attempts
+		expect(server.isOpen).toBe(true);
+		expect(await post(seal(key, VECTOR.plaintext))).toBe(204);
+	});
+
+	it("does not cut off a handover that takes longer than the time limits", async () => {
+		const { key, post } = await opened({
+			idleMs: 20,
+			requestMs: 40,
+			apply: () => new Promise(resolve => setTimeout(resolve, 100)),
+		});
+		expect(await post(seal(key, VECTOR.plaintext))).toBe(204);
+	});
+
+	it("drops a connection from an address outside the local network", async () => {
+		const accepts = vi.fn(() => false);
+		const { server, key, post, apply } = await opened({ accepts });
+		await expect(post(seal(key, VECTOR.plaintext))).rejects.toThrow("fetch failed");
+		expect(accepts).toHaveBeenCalledWith("127.0.0.1");
+		expect(apply).not.toHaveBeenCalled();
+		expect(server.isOpen).toBe(true);
 	});
 
 	it("is open for 5 minutes by default", async () => {

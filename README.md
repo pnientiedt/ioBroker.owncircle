@@ -10,10 +10,10 @@ It never polls.
 ## Requirements
 
 - Node.js 22 or newer
-- js-controller 6 or newer, admin 7 or newer
+- js-controller 6 or newer, admin 7.8.25 or newer
 - An OwnCircle server
 - Outgoing connections to port 443
-- For the pairing by QR code: admin 8.2.2 or newer, and phone and ioBroker in the same network
+- For the pairing by QR code: phone and ioBroker in the same network
 
 ## Installation
 
@@ -37,7 +37,8 @@ Instead of copying server address and adapter key by hand, let the OwnCircle app
 
 The adapter listens on the pairing port (default 8097) only while a pairing is open: at most 5 minutes, for one
 handover and no more than 10 failed attempts. The values are transferred encrypted with a one-time key that
-is part of the QR code. Do not share a picture of the code.
+is part of the QR code. Do not share a picture of the code. Only connections from private or loopback
+addresses are accepted. If you change the address or the port while a code is shown, that code becomes invalid.
 
 The phone and ioBroker must be in the same network. The code contains the local IPv4 addresses of the host.
 Enter "Address of this ioBroker in the home network" if the phone cannot reach the right one that way.
@@ -119,6 +120,7 @@ A tag `v<version>` creates the GitHub release with the package.
 ### 0.2.0
 
 - Pairing with the app by QR code: server address and adapter key no longer have to be copied by hand
+- **Requires admin 7.8.25 or newer** (before: 7.0.0). Please update admin before installing this version
 
 ### 0.1.1
 

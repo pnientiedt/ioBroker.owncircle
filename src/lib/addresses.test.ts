@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isContainer, isPrivateIpv4, localAddresses, pairingAddresses, type Interfaces } from "./addresses";
+import { isContainer, isLocalSource, isPrivateIpv4, localAddresses, pairingAddresses, type Interfaces } from "./addresses";
 
 const ipv4 = (address: string, internal = false): { address: string; family: string; internal: boolean } => ({
 	address,
@@ -42,6 +42,22 @@ describe("isPrivateIpv4", () => {
 	])("refuses %j", address => {
 		expect(isPrivateIpv4(address)).toBe(false);
 	});
+});
+
+describe("isLocalSource", () => {
+	it.each(["192.168.0.2", "10.0.0.2", "172.17.0.1", "127.0.0.1", "::1", "::ffff:192.168.0.2", "::ffff:127.0.0.1"])(
+		"accepts %s",
+		address => {
+			expect(isLocalSource(address)).toBe(true);
+		},
+	);
+
+	it.each([undefined, "", "8.8.8.8", "::ffff:8.8.8.8", "169.254.1.1", "2001:db8::1", "fe80::1"])(
+		"refuses %j",
+		address => {
+			expect(isLocalSource(address)).toBe(false);
+		},
+	);
 });
 
 describe("localAddresses", () => {
